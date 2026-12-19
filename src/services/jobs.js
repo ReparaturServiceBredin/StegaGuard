@@ -1,0 +1,96 @@
+'use strict';
+/**
+ * Hintergrundaufgaben (laufen im App-Prozess):
+ *  - verpasste Kontrollgänge erkennen (jede Minute)
+ *  - fehlende Check-outs erkennen (jede Minute)
+ *  - Löschfrist durchsetzen (stündlich)
+ */
+const db = require('../db');
+const config = require('../config');
+
+const fmtTime = (d) => new Date(d).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: config.timezone });
+
+async function checkMissedControls(now = new Date()) {
+  const c = await db.one('SELECT control_grace_minutes FROM company WHERE id = 1');
+  if (!c) return 0;
+  let created = 0;
+  // Pro Durchlauf höchstens ein Intervall je Dienst weiterschalten; Schleife holt Rückstände auf
+  for (let guard = 0; guard < 500; guard++) {
+    const rows = await db.many(
+      `SELECT s.id, s.user_id, s.object_id, s.next_control_due_at, s.control_interval_min
+         FROM shifts s
+        WHERE s.ended_at IS NULL AND s.control_interval_min IS NOT NULL AND s.next_control_due_at IS NOT NULL
+          AND s.next_control_due_at + make_interval(mins => $1) < $2
+        LIMIT 200`,
+      [c.control_grace_minutes, now]
+    );
+    if (!rows.length) break;
+    for (const r of rows) {
+      await db.tx(async (t) => {
+        const upd = await t.query(
+          `UPDATE shifts SET next_control_due_at = next_control_due_at + make_interval(mins => control_interval_min)
+            WHERE id = $1 AND next_control_due_at = $2 AND ended_at IS NULL`,
+          [r.id, r.next_control_due_at]
+        );
+        if (!upd.rowCount) return;
+        await t.query(
+          `INSERT INTO alerts(type, shift_id, user_id, object_id, message, due_at, created_at)
+           VALUES ('missed_control', $1, $2, $3, $4, $5, $6)`,
+          [r.id, r.user_id, r.object_id, `Kontrollgang fällig um ${fmtTime(r.next_control_due_at)} Uhr wurde nicht durchgeführt`, r.next_control_due_at, now]
+        );
+        created++;
+      });
+    }
+  }
+  return created;
+}
+
+async function checkMissingCheckouts(now = new Date()) {
+  const rows = await db.many(
+    `UPDATE shifts s SET overdue_notified = TRUE
+       FROM objects o, company c
+      WHERE o.id = s.object_id AND c.id = 1 AND s.ended_at IS NULL AND NOT s.overdue_notified
+        AND s.started_at + make_interval(hours => COALESCE(o.max_shift_hours, c.max_shift_hours)) < $1
+      RETURNING s.id, s.user_id, s.object_id, COALESCE(o.max_shift_hours, c.max_shift_hours) AS hours`,
+    [now]
+  );
+  for (const r of rows) {
+    await db.query(
+      `INSERT INTO alerts(type, shift_id, user_id, object_id, message, created_at) VALUES ('missing_checkout', $1, $2, $3, $4, $5)`,
+      [r.id, r.user_id, r.object_id, `Kein Check-out nach ${r.hours} Stunden`, now]
+    );
+  }
+  return rows.length;
+}
+
+async function enforceRetention(now = new Date()) {
+  const c = await db.one('SELECT retention_days FROM company WHERE id = 1');
+  if (!c) return null;
+  const cutoff = new Date(now.getTime() - c.retention_days * 86400000);
+  return db.tx(async (t) => {
+    // Nur abgeschlossene Dienste löschen; Scans/Warnungen/Korrekturen hängen per CASCADE daran
+    const shifts = await t.query('DELETE FROM shifts WHERE ended_at IS NOT NULL AND ended_at < $1', [cutoff]);
+    const scans = await t.query('DELETE FROM scans WHERE created_at < $1 AND shift_id IS NULL', [cutoff]);
+    const alerts = await t.query('DELETE FROM alerts WHERE created_at < $1', [cutoff]);
+    // Audit-Log wird länger aufbewahrt (Nachweis von Admin-Änderungen), standardmäßig 2 Jahre
+    const auditDays = Math.max(c.retention_days, parseInt(process.env.AUDIT_RETENTION_DAYS || '730', 10));
+    const audit = await t.query('DELETE FROM audit_log WHERE created_at < $1', [new Date(now.getTime() - auditDays * 86400000)]);
+    return { shifts: shifts.rowCount, scans: scans.rowCount, alerts: alerts.rowCount, audit: audit.rowCount };
+  });
+}
+
+let timers = [];
+function start() {
+  const safe = (fn, name) => () => fn().catch((e) => console.error(`Job ${name} fehlgeschlagen:`, e.message));
+  const minute = () => Promise.all([checkMissedControls(), checkMissingCheckouts()]);
+  timers.push(setInterval(safe(minute, 'Kontrollen'), 60 * 1000));
+  timers.push(setInterval(safe(enforceRetention, 'Löschfrist'), 60 * 60 * 1000));
+  setTimeout(safe(minute, 'Kontrollen'), 3000);
+  setTimeout(safe(enforceRetention, 'Löschfrist'), 10000);
+}
+function stop() {
+  timers.forEach(clearInterval);
+  timers = [];
+}
+
+module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, enforceRetention };

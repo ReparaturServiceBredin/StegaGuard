@@ -36,7 +36,7 @@ const UAS = [
 ];
 
 async function resetAll(t) {
-  await t.query(`TRUNCATE audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
+  await t.query(`TRUNCATE invoices, employee_qualifications, object_required_qualifications, qualification_types, audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
     alerts, scans, shifts, planned_shifts, orders, users,
     subcontractor_objects, subcontractor_branches, subcontractors, checkpoints, objects, customers, branches, company
     RESTART IDENTITY CASCADE`);
@@ -426,6 +426,67 @@ async function seed({ log = console.log, now = new Date() } = {}) {
       if (!u) continue;
       taken.push({ u, s, e });
       await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [f.id, u]);
+    }
+
+    // ---- Stufe 2: Qualifikationen (§34a GewO), Löhne, Sätze, Rechnungsdaten ----
+    {
+      await t.query(`UPDATE company SET tax_number = '65001/12345', vat_id = 'DE123456789', iban = 'DE02 6205 0000 0000 0000 00',
+        bic = 'HEISDE66XXX', bank_name = 'Kreissparkasse Heilbronn (Demo)' WHERE id = 1`);
+      const qt = {};
+      const types = [
+        ['unterrichtung', 'Unterrichtung §34a GewO', null, true],
+        ['sachkunde', 'Sachkundeprüfung §34a GewO', null, true],
+        ['zuverl', 'Zuverlässigkeitsprüfung (Bewacherregister)', 60, false],
+        ['ersthelfer', 'Ersthelfer', 24, false],
+        ['brandschutz', 'Brandschutzhelfer', 36, false],
+        ['fs', 'Führerschein Klasse B', null, false],
+      ];
+      for (const [i, [k, name, months, basic]] of types.entries()) {
+        qt[k] = (await ins('INSERT INTO qualification_types(name, validity_months, is_basic, sort) VALUES ($1,$2,$3,$4) RETURNING id', [name, months, basic, i])).id;
+      }
+      const day = (n) => new Date(now.getTime() + n * 24 * HOUR).toISOString().slice(0, 10);
+      // [Typ, ausgestellt vor X Tagen, gültig bis (Tage ab heute) oder null = aus Typ berechnen]
+      const quals = {
+        schneider: [['sachkunde', 2900], ['zuverl', 400], ['ersthelfer', 300], ['brandschutz', 500], ['fs', 6000]],
+        fischer: [['unterrichtung', 1200], ['zuverl', 700], ['ersthelfer', 712, 18]],
+        becker: [['sachkunde', 1600], ['zuverl', 900], ['ersthelfer', 200], ['fs', 4000]],
+        hoffmann: [['unterrichtung', 800], ['zuverl', 800]],
+        yilmaz: [['sachkunde', 2000], ['zuverl', 1000], ['ersthelfer', 150], ['brandschutz', 300]],
+        koch: [['unterrichtung', 500], ['zuverl', 500], ['ersthelfer', 420]],
+        wagner: [['unterrichtung', 900], ['zuverl', 900], ['ersthelfer', 740, -10]],
+        richter: [['sachkunde', 1300], ['zuverl', 1100], ['ersthelfer', 90]],
+      };
+      const months = Object.fromEntries(types.map(([k, , m]) => [k, m]));
+      let docNo = 4711;
+      for (const [who, list] of Object.entries(quals)) {
+        for (const [k, ago, until] of list) {
+          const from = day(-ago);
+          let to = until === undefined ? null : day(until);
+          if (to === null && months[k]) {
+            const d = new Date(`${from}T12:00:00Z`);
+            d.setUTCMonth(d.getUTCMonth() + months[k]);
+            to = d.toISOString().slice(0, 10);
+          }
+          const notified = until === undefined ? null : until < 0 ? 'expired' : 'soon';
+          await t.query('INSERT INTO employee_qualifications(user_id, type_id, valid_from, valid_until, document_no, notified) VALUES ($1,$2,$3,$4,$5,$6)',
+            [U[who], qt[k], from, to, k === 'fs' || k === 'ersthelfer' || k === 'brandschutz' ? null : `IHK-${docNo++}`, notified]);
+        }
+      }
+      // Bewacher-ID (Bewacherregister) und Stundenlöhne
+      const wages = { schneider: 16.2, fischer: 15.4, becker: 16.2, hoffmann: 15.4 };
+      for (const [i, [who, id]] of Object.entries(U).entries()) {
+        await t.query('UPDATE users SET bewacher_id = $2, hourly_wage = $3 WHERE id = $1', [id, String(31840000 + i * 7177 + 1203), wages[who] ?? null]);
+      }
+      await t.query('UPDATE subcontractors SET hourly_rate = 23.50 WHERE id = $1', [subNW.id]);
+      await t.query('UPDATE subcontractors SET hourly_rate = 22.90 WHERE id = $1', [subNS.id]);
+      // Pflicht-Qualifikationen je Objekt
+      await t.query('INSERT INTO object_required_qualifications(object_id, type_id) VALUES ($1,$2)', [objects.logistik.id, qt.ersthelfer]);
+      await t.query('INSERT INTO object_required_qualifications(object_id, type_id) VALUES ($1,$2)', [objects.buero.id, qt.zuverl]);
+      // Warnungen zu ablaufenden / abgelaufenen Nachweisen
+      await t.query(`INSERT INTO alerts(type, user_id, message, created_at) VALUES ('qualification',$1,$2,$3)`,
+        [U.fischer, `Nachweis „Ersthelfer“ läuft in 18 Tagen ab (${day(18).split('-').reverse().join('.')})`, new Date(now.getTime() - 12 * HOUR)]);
+      await t.query(`INSERT INTO alerts(type, user_id, message, created_at) VALUES ('qualification',$1,$2,$3)`,
+        [U.wagner, `Nachweis „Ersthelfer“ ist abgelaufen (seit ${day(-10).split('-').reverse().join('.')}) – Pflicht für Logistikzentrum Neckarsulm`, new Date(now.getTime() - 10 * 24 * HOUR)]);
     }
 
     // Quittierter Notruf als Beispiel

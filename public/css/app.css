@@ -393,3 +393,21 @@ tr.muted td { color: var(--muted); }
 .portal-head nav a.active, .portal-head nav a:hover { background: rgba(255,255,255,.12); color: #fff; }
 .portal-shell .content { max-width: 1200px; margin: 0 auto; padding: 18px; }
 ul.plain.compact li { padding: 4px 0; }
+
+/* ---------- Stufe 2: Personal, Abrechnung ---------- */
+.qual-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.qchip { display: inline-block; font-size: .78rem; padding: 2px 8px; border-radius: 999px; background: var(--green-bg, #e6f6ec); color: #1d6b3a; border: 1px solid transparent; white-space: nowrap; }
+.qchip small { opacity: .75; }
+.qchip.q-soon { background: var(--orange-bg); color: #9a4d0b; border-color: #f3c08a; }
+.qchip.q-expired { background: var(--red-bg, #fdecec); color: #a3221f; border-color: #f0b9b9; font-weight: 600; }
+.staff-table tr.inactive td, .table tr.inactive td { opacity: .55; }
+.qual-edit td { padding: 4px; } .qual-edit input, .qual-edit select { width: 100%; min-width: 0; }
+.qual-list { list-style: none; margin: 0; padding: 0; } .qual-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #eef1f5; }
+.qual-list li:last-child { border-bottom: 0; }
+.month-nav { gap: 10px; } .month-nav strong { min-width: 150px; text-align: center; font-size: 1.05rem; color: var(--navy); }
+.month-card h3 { margin: 0 0 8px; } .mc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; text-align: center; }
+.mc-grid strong { display: block; font-size: 1.25rem; color: var(--navy); } .mc-grid span { font-size: .78rem; color: var(--muted); }
+.plan-grid th.holiday { background: #fdf1e3; } .plan-grid th .hol { display: block; font-size: .68rem; font-weight: 600; color: #9a4d0b; line-height: 1.1; margin-top: 2px; }
+.chip.qual-warn { outline: 2px solid var(--red); outline-offset: -2px; }
+.chip.qual-warn span { color: var(--red); font-weight: 700; }
+.mt0 { margin-top: 0; }

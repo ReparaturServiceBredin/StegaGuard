@@ -9,6 +9,7 @@ const t = new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minu
 const fmtDateTime = (v) => (v ? dt.format(new Date(v)) : '');
 const fmtDate = (v) => (v ? d.format(new Date(v)) : '');
 const fmtTime = (v) => (v ? t.format(new Date(v)) : '');
+const fmtMoney = (n) => (n == null ? '' : Number(n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
 const fmtHours = (h) => (h == null ? '' : Number(h).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 const SCAN_TYPES = { check_in: 'Dienstbeginn', check_out: 'Dienstende', control: 'Kontrollscan' };
@@ -20,7 +21,8 @@ const ALERT_TYPES = {
   no_show: 'Dienst nicht angetreten',
   sos: 'NOTRUF',
   incident: 'Kritisches Ereignis',
+  qualification: 'Qualifikation / Nachweis',
 };
 const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 
-module.exports = { fmtDateTime, fmtDate, fmtTime, fmtHours, SCAN_TYPES, ALERT_TYPES, ROLES };
+module.exports = { fmtMoney, fmtDateTime, fmtDate, fmtTime, fmtHours, SCAN_TYPES, ALERT_TYPES, ROLES };

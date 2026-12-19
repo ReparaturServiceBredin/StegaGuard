@@ -219,6 +219,10 @@ Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich reg
 
 ## Demo-Modus
 
+Neu in der Demo (nach dem Update einmal **Einstellungen → Demo-Daten zurücksetzen**): Unter **Personal & §34a** hat Anna Fischer einen bald ablaufenden Ersthelfer-Nachweis, bei Lukas Wagner ist er abgelaufen, deshalb ist seine geplante Schicht im Logistikzentrum im Dienstplan rot markiert. Unter **Abrechnung** stehen Lohnliste, Subunternehmer-Abrechnung und Kundenrechnungen für den laufenden Monat. Erstellt man dort eine Rechnung für „Müller Logistik GmbH“, sieht sie der Zugang `kunde.mueller` sofort im Kundenportal.
+
+Die Zuschlagssätze (Standard: Nacht 22–6 Uhr +25 %, Sonntag +50 %, Feiertag +100 %) und die Rechnungsdaten (Steuernummer, IBAN, Präfix, Zahlungsziel) stehen unter **Einstellungen**. Es sind übliche Beispielwerte; maßgeblich sind Tarifvertrag und Steuerberater. Die Lohnbeträge sind eine Vorschau für das Lohnbüro und ersetzen keine Lohnabrechnung.
+
 - Demo-Daten: 1 Hauptfirma, 2 Filialen (Heilbronn, Neckarsulm), 4 Objekte mit echten Koordinaten in der Region Heilbronn, 2 Subunternehmer, 8 Mitarbeiter, Protokolle der letzten 14 Tage inkl. Warnungen sowie 4 aktuell laufende Dienste.
 - Dazu: 4 Kunden mit Aufträgen (Schichtmuster), Dienstplan der letzten 14 und nächsten 7 Tage (inkl. einer offenen Schicht, einem Nichtantritt und einer Verspätung), Wachbuch-Einträge mit Übergaben, unterschriebene Leistungsnachweise und ein quittierter Notruf.
 - Zugänge (Passwort jeweils `Demo2026!`): `admin` (Superadmin), `nordwacht` und `neckarsec` (Subunternehmer-Admins), `m.schneider`, `a.fischer`, `t.becker`, `s.hoffmann` (Hauptfirma), `k.yilmaz`, `j.koch`, `l.wagner`, `d.richter` (Subunternehmer), `kunde.mueller` (Kundenportal Müller Logistik).
@@ -242,7 +246,11 @@ Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich reg
 | Dienstplan | Wochenraster je Objekt, Schichten aus Aufträgen erzeugen, besetzen (Sub-Admins mit eigenem Personal), Prüfung auf Überschneidung, 11 Std. Ruhezeit und > 10 Std.; Soll/Ist-Abgleich (Verspätung, früher Feierabend, Nichtantritt, unbesetzt) mit automatischer Warnung |
 | Wachbuch | Einträge mit Kategorie, Dringlichkeit und Fotos; „Kritisch“ alarmiert die Leitstelle; Übergabe-Hinweise erscheinen der nächsten Schicht |
 | Leistungsnachweis | PDF je Dienst (Soll/Ist, Kontrollgänge, Wachbuch, Fotos, Unterschrift); optional Kundenunterschrift am Handy; automatischer Versand per E-Mail (SMTP) |
-| Kundenportal | Kunde sieht Live-Einsatz, Plan, Berichte, Wachbuch, Monatsübersicht (PDF) und bestätigt den Monat digital |
+| Kundenportal | Kunde sieht Live-Einsatz, Plan, Berichte, Wachbuch, Monatsübersicht (PDF), Rechnungen und bestätigt den Monat digital |
+| Personal & §34a | Nachweise je Mitarbeiter (Unterrichtung/Sachkunde, Zuverlässigkeitsprüfung, Ersthelfer …) mit Ablaufdatum und Bewacher-ID; Ampel und Warnung 30 Tage vor Ablauf; Pflicht-Qualifikationen je Objekt; ohne gültigen Nachweis ist keine Einplanung möglich |
+| Abrechnung: Lohn | Lohnliste des eigenen Personals mit Nacht-, Sonntags- und Feiertagsstunden (Feiertage je Bundesland, minutengenau, inkl. Zeitumstellung), Bruttovorschau, CSV fürs Lohnbüro, Stundenzettel als PDF |
+| Abrechnung: Subunternehmer | Stunden × vereinbarter Verrechnungssatz je Subunternehmer zum Abgleich mit deren Rechnung (CSV) |
+| Abrechnung: Kundenrechnungen | Rechnung je Kunde und Monat aus Stunden × Stundensatz des Auftrags (optional Sonn-/Feiertagszuschlag), fortlaufender Nummernkreis, PDF, E-Mail-Versand, Status bezahlt/offen/überfällig, Storno mit Grund |
 | Notruf | SOS-Knopf in der App: Anruf 112/110/Einsatzleitung, Alarm mit Standort an die Leitstelle (rotes Vollbild-Banner mit Ton, Quittierung wird dem Mitarbeiter angezeigt) |
 
 **Hinweis zu Erinnerungen:** Kontrollgang-Erinnerungen werden von der geöffneten App ausgelöst. Läuft der Browser im Hintergrund oder ist der Bildschirm aus, können Handys sie verzögern. Echte Push-Nachrichten (Web Push) wären eine mögliche Erweiterung.

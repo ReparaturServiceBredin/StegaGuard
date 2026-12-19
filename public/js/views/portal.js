@@ -15,6 +15,7 @@ export function mountPortal(app, me) {
           <a href="#/" data-nav="/">Übersicht</a>
           <a href="#/reports" data-nav="/reports">Leistungsnachweise</a>
           <a href="#/logbook" data-nav="/logbook">Wachbuch</a>
+          <a href="#/invoices" data-nav="/invoices">Rechnungen</a>
           <a href="#/account" data-nav="/account">Konto</a>
         </nav>
         <button class="btn btn-sm" id="logout">Abmelden</button>
@@ -33,6 +34,7 @@ export function mountPortal(app, me) {
     [/^\/$/, () => overview(me)],
     [/^\/reports$/, () => reports(me)],
     [/^\/logbook$/, () => logbook()],
+    [/^\/invoices$/, () => invoices()],
     [/^\/account$/, () => accountView(root, me)],
   ], '/');
 }
@@ -121,4 +123,20 @@ async function logbook() {
   };
   root.querySelector('#month').onchange = (e) => { month = e.target.value; sessionStorage.setItem('sg_pmonth', month); load(); };
   await load();
+}
+
+/* ---------- Rechnungen ---------- */
+async function invoices() {
+  root.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  const rows = await get('/portal/invoices');
+  const eur = (n) => Number(n).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+  const mon = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  root.innerHTML = String(html`<h2 class="page-title">Rechnungen</h2>
+    <div class="card table-card">${rows.length ? html`<div class="table-wrap"><table class="table">
+      <thead><tr><th>Rechnung</th><th>Zeitraum</th><th>Datum</th><th>Fällig</th><th class="num">Betrag</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows.map((i) => html`<tr><td><strong>${i.number}</strong></td><td>${mon(i.month)}</td><td>${fmtDate(i.created_at)}</td><td>${fmtDate(i.due_date)}</td>
+        <td class="num">${eur(i.gross)}</td><td>${i.status === 'paid' ? badge('bezahlt', 'green') : i.overdue ? badge('überfällig', 'red') : badge('offen', 'orange')}</td>
+        <td class="actions"><a class="btn btn-sm" href="${downloadUrl(`/billing/invoices/${i.id}.pdf`)}" target="_blank" rel="noopener">📄 PDF</a></td></tr>`)}</tbody></table></div>`
+      : emptyState('Noch keine Rechnungen vorhanden.')}</div>
+    <p class="muted small">Grundlage jeder Rechnung sind die Leistungsnachweise des Monats (Menü „Leistungsnachweise“).</p>`);
 }

@@ -42,6 +42,11 @@ export async function branchesView(main) {
   });
 }
 
+const STATES = {
+  BW: 'Baden-Württemberg', BY: 'Bayern', BE: 'Berlin', BB: 'Brandenburg', HB: 'Bremen', HH: 'Hamburg', HE: 'Hessen', MV: 'Mecklenburg-Vorpommern',
+  NI: 'Niedersachsen', NW: 'Nordrhein-Westfalen', RP: 'Rheinland-Pfalz', SL: 'Saarland', SN: 'Sachsen', ST: 'Sachsen-Anhalt', SH: 'Schleswig-Holstein', TH: 'Thüringen',
+};
+
 /* ===================== Subunternehmer ===================== */
 
 export async function subcontractorsView(main) {
@@ -52,7 +57,7 @@ export async function subcontractorsView(main) {
     <tbody>${rows.map((s) => html`<tr><td><strong>${s.name}</strong><br><small class="muted">${s.address || ''}</small></td>
       <td>${s.contact_name || ''}<br><small class="muted">${s.email || ''} ${s.phone || ''}</small></td>
       <td><small>${[...s.branch_ids.map((id) => '📍 ' + (branches.find((b) => b.id === id) || {}).name), ...s.object_ids.map((id) => '🏢 ' + (objects.find((o) => o.id === id) || {}).name)].join(', ') || '–'}</small></td>
-      <td class="num">${s.employee_count}</td><td>${s.admin_usernames || html`<span class="muted">–</span>`}</td>
+      <td class="num">${s.employee_count}${s.hourly_rate != null ? html`<br><small class="muted">${Number(s.hourly_rate).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' })}/Std.</small>` : ''}</td><td>${s.admin_usernames || html`<span class="muted">–</span>`}</td>
       <td>${s.active ? badge('aktiv', 'green') : badge('gesperrt', 'red')}</td>
       <td class="actions"><button class="btn btn-sm" data-edit="${s.id}">Bearbeiten</button><button class="btn btn-sm btn-danger-outline" data-del="${s.id}">✕</button></td></tr>`)}</tbody></table></div>`
     : emptyState('Noch keine Subunternehmer.')}</div>
@@ -64,6 +69,7 @@ export async function subcontractorsView(main) {
     <label>Telefon<input name="phone" value="${s.phone || ''}"></label>
     <label>E-Mail<input type="email" name="email" value="${s.email || ''}"></label>
     <label>Adresse<input name="address" value="${s.address || ''}"></label>
+    <label>Verrechnungssatz € / Std. (netto)<input type="number" step="0.01" min="0" name="hourly_rate" value="${s.hourly_rate ?? ''}" placeholder="für die Abrechnung"></label><span></span>
     <fieldset class="span2"><legend>Zugewiesene Filialen (alle Objekte der Filiale)</legend><div class="check-grid">
       ${branches.map((b) => html`<label class="check"><input type="checkbox" name="branch_ids[]" value="${b.id}" ${s.branch_ids.includes(b.id) ? 'checked' : ''}> ${b.name}</label>`)}</div></fieldset>
     <fieldset class="span2"><legend>Einzeln zugewiesene Objekte</legend><div class="check-grid">
@@ -179,10 +185,29 @@ export async function settingsView(main, me) {
       <label>Löschfrist für Protokolldaten (Tage)<input type="number" name="retention_days" min="1" max="3650" value="${s.retention_days}" required></label>
       <label>Notfallnummer Einsatzleitung (für SOS-Knopf)<input name="emergency_phone" value="${s.emergency_phone || ''}" placeholder="z. B. 0171 1234567"></label>
       <label>„Nicht angetreten“ melden nach … Minuten<input type="number" name="noshow_minutes" min="1" max="240" value="${s.noshow_minutes}" required></label>
+      <label class="check span2"><input type="checkbox" name="require_basic_qualification" ${s.require_basic_qualification ? 'checked' : ''}> Einplanung nur mit gültigem Nachweis nach §34a GewO (Unterrichtung/Sachkunde)</label>
       <p class="span2 muted small">Dienste, Scans (inkl. GPS) und Warnungen werden nach Ablauf der Löschfrist automatisch gelöscht (stündliche Prüfung). Laufende Dienste bleiben erhalten. Das Audit-Log wird mindestens 2 Jahre aufbewahrt (AUDIT_RETENTION_DAYS).</p>
       <label class="span2">Hinweistext zur Standorterfassung (wird Mitarbeitern beim ersten Login angezeigt, Platzhalter {LOESCHFRIST})
         <textarea name="privacy_text" rows="14">${s.privacy_text}</textarea></label>
       <p class="span2 muted small">Aktuelle Version: ${s.privacy_version}. Bei Textänderungen müssen alle Mitarbeiter den Hinweis erneut bestätigen.</p>
+      <h3 class="span2">Zuschläge &amp; Feiertage (Lohn)</h3>
+      <label>Nachtzeit von<input type="time" name="night_start" value="${String(s.night_start).slice(0, 5)}" required></label>
+      <label>Nachtzeit bis<input type="time" name="night_end" value="${String(s.night_end).slice(0, 5)}" required></label>
+      <label>Nachtzuschlag (%)<input type="number" name="night_pct" min="0" max="300" step="0.01" value="${Number(s.night_pct)}" required></label>
+      <label>Sonntagszuschlag (%)<input type="number" name="sunday_pct" min="0" max="300" step="0.01" value="${Number(s.sunday_pct)}" required></label>
+      <label>Feiertagszuschlag (%)<input type="number" name="holiday_pct" min="0" max="300" step="0.01" value="${Number(s.holiday_pct)}" required></label>
+      <label>Feiertage nach Bundesland<select name="holiday_state">${Object.entries(STATES).map(([k, n]) => opt(k, n, s.holiday_state))}</select></label>
+      <p class="span2 muted small">Übliche Werte – maßgeblich sind Ihr Tarifvertrag und Ihr Steuerberater. Der Feiertagszuschlag ersetzt am selben Tag den Sonntagszuschlag, der Nachtzuschlag kommt zusätzlich hinzu.</p>
+      <h3 class="span2">Rechnungen</h3>
+      <label class="check span2"><input type="checkbox" name="bill_sunday_holiday" ${s.bill_sunday_holiday ? 'checked' : ''}> Sonn-/Feiertagszuschlag auch dem Kunden berechnen (gleiche Prozentsätze auf den Stundensatz)</label>
+      <label>Umsatzsteuer (%)<input type="number" name="vat_rate" min="0" max="30" step="0.01" value="${Number(s.vat_rate)}" required></label>
+      <label>Zahlungsziel (Tage)<input type="number" name="payment_days" min="0" max="120" value="${s.payment_days}" required></label>
+      <label>Rechnungsnummer-Präfix<input name="invoice_prefix" value="${s.invoice_prefix}" maxlength="10" required pattern="[A-Za-z0-9-]+"></label>
+      <label>Steuernummer<input name="tax_number" value="${s.tax_number || ''}"></label>
+      <label>USt-IdNr.<input name="vat_id" value="${s.vat_id || ''}"></label>
+      <label>Bank<input name="bank_name" value="${s.bank_name || ''}"></label>
+      <label>IBAN<input name="iban" value="${s.iban || ''}"></label>
+      <label>BIC<input name="bic" value="${s.bic || ''}"></label>
       <div class="form-actions span2"><button class="btn btn-primary" type="submit">Speichern</button></div>
     </form></div>
     ${me.demoMode ? html`<div class="card danger-zone"><h2>Demo-Modus</h2>
@@ -209,8 +234,10 @@ const ACTIONS = {
   settings_update: 'Einstellungen geändert', export: 'Export', demo_seed: 'Demo-Daten angelegt',
   plan_create: 'Schicht geplant', plan_update: 'Schicht geändert', plan_delete: 'Schicht gelöscht', plan_generate: 'Schichten erzeugt',
   report_send: 'Bericht versendet', month_confirm: 'Monat bestätigt (Kunde)',
+  staff_update: 'Personal/Nachweise geändert', invoice_create: 'Rechnung erstellt', invoice_paid: 'Rechnung bezahlt', invoice_reopen: 'Rechnung wieder offen',
+  invoice_cancel: 'Rechnung storniert', invoice_send: 'Rechnung versendet',
 };
-const ENTITIES = { customer: 'Kunde', order: 'Auftrag', planned_shift: 'Dienstplan', user: 'Benutzer', object: 'Objekt', branch: 'Filiale', subcontractor: 'Subunternehmer', checkpoint: 'Kontrollpunkt', shift: 'Dienst', alert: 'Warnung', company: 'Einstellungen', shifts: 'Dienste', scans: 'Scans', hours: 'Stunden', system: 'System' };
+const ENTITIES = { customer: 'Kunde', order: 'Auftrag', planned_shift: 'Dienstplan', user: 'Benutzer', object: 'Objekt', branch: 'Filiale', subcontractor: 'Subunternehmer', checkpoint: 'Kontrollpunkt', shift: 'Dienst', alert: 'Warnung', company: 'Einstellungen', shifts: 'Dienste', scans: 'Scans', hours: 'Stunden', system: 'System', invoice: 'Rechnung', payroll: 'Lohnliste', qualification_type: 'Qualifikationsart' };
 
 export async function auditView(main) {
   let offset = 0;

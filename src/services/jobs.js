@@ -88,6 +88,28 @@ async function checkNoShows(now = new Date()) {
   return rows.length;
 }
 
+/** Ablaufende (30 Tage) und abgelaufene Nachweise einmalig als Warnung melden. */
+async function checkQualifications(now = new Date()) {
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(now);
+  const rows = await db.many(
+    `SELECT eq.id, eq.user_id, eq.notified, to_char(eq.valid_until, 'YYYY-MM-DD') AS until, t.name,
+            (eq.valid_until < $1::date) AS expired
+       FROM employee_qualifications eq JOIN qualification_types t ON t.id = eq.type_id JOIN users u ON u.id = eq.user_id
+      WHERE eq.valid_until IS NOT NULL AND u.active AND t.active
+        AND ((eq.valid_until < $1::date AND eq.notified IS DISTINCT FROM 'expired')
+          OR (eq.valid_until <= $1::date + 30 AND eq.valid_until >= $1::date AND eq.notified IS NULL))`, [day]);
+  for (const r of rows) {
+    const de = r.until.split('-').reverse().join('.');
+    const days = Math.round((new Date(r.until) - new Date(day)) / 86400000);
+    const msg = r.expired ? `Nachweis „${r.name}“ ist abgelaufen (seit ${de})` : `Nachweis „${r.name}“ läuft in ${days} Tagen ab (${de})`;
+    await db.tx(async (t) => {
+      await t.query(`INSERT INTO alerts(type, user_id, message, created_at) VALUES ('qualification', $1, $2, $3)`, [r.user_id, msg, now]);
+      await t.query('UPDATE employee_qualifications SET notified = $2 WHERE id = $1', [r.id, r.expired ? 'expired' : 'soon']);
+    });
+  }
+  return rows.length;
+}
+
 async function enforceRetention(now = new Date()) {
   const c = await db.one('SELECT retention_days FROM company WHERE id = 1');
   if (!c) return null;
@@ -111,6 +133,8 @@ function start() {
   const minute = () => Promise.all([checkMissedControls(), checkMissingCheckouts(), checkNoShows()]);
   timers.push(setInterval(safe(minute, 'Kontrollen'), 60 * 1000));
   timers.push(setInterval(safe(enforceRetention, 'Löschfrist'), 60 * 60 * 1000));
+  timers.push(setInterval(safe(checkQualifications, 'Qualifikationen'), 60 * 60 * 1000));
+  setTimeout(safe(checkQualifications, 'Qualifikationen'), 15000);
   setTimeout(safe(minute, 'Kontrollen'), 3000);
   setTimeout(safe(enforceRetention, 'Löschfrist'), 10000);
 }
@@ -119,4 +143,4 @@ function stop() {
   timers = [];
 }
 
-module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, checkNoShows, enforceRetention };
+module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, checkNoShows, checkQualifications, enforceRetention };

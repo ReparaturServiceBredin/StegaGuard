@@ -11,6 +11,7 @@ const { audit, clean } = require('../services/audit');
 const { objectScope, userScope } = require('../services/scope');
 const qr = require('../services/qr');
 const pdf = require('../services/pdf');
+const payroll = require('../services/payroll');
 
 const router = express.Router();
 const SUPER = requireRole('superadmin');
@@ -41,6 +42,14 @@ router.get('/settings', SUPER, async (req, res) => {
   res.json(await db.one('SELECT * FROM company WHERE id = 1'));
 });
 
+const hhmm = (x, label, dflt) => {
+  if (x === undefined) return dflt;
+  if (!/^([01]\d|2[0-3]):[0-5]\d(:00)?$/.test(String(x))) throw bad(`${label}: Uhrzeit im Format HH:MM erwartet.`);
+  return String(x).slice(0, 5);
+};
+const numOr = (x, label, dflt, min, max) => (x === undefined ? dflt : v.num(x, label, { required: true, min, max }));
+const strOr = (x, label, dflt, max) => (x === undefined ? dflt : v.str(x, label, { max }));
+
 router.put('/settings', SUPER, async (req, res) => {
   const b = req.body;
   const old = await db.one('SELECT * FROM company WHERE id = 1');
@@ -49,7 +58,10 @@ router.put('/settings', SUPER, async (req, res) => {
   const row = await db.one(
     `UPDATE company SET name = $1, address = $2, retention_days = $3, geofence_mode = $4, max_shift_hours = $5,
        control_grace_minutes = $6, privacy_text = $7, privacy_version = privacy_version + $8, updated_at = now(),
-       emergency_phone = $9, noshow_minutes = $10
+       emergency_phone = $9, noshow_minutes = $10,
+       require_basic_qualification = $11, night_start = $12, night_end = $13, night_pct = $14, sunday_pct = $15, holiday_pct = $16,
+       holiday_state = $17, bill_sunday_holiday = $18, vat_rate = $19, payment_days = $20, tax_number = $21, vat_id = $22,
+       iban = $23, bic = $24, bank_name = $25, invoice_prefix = $26
      WHERE id = 1 RETURNING *`,
     [
       v.str(b.name, 'Firmenname', { required: true, max: 120 }),
@@ -62,11 +74,32 @@ router.put('/settings', SUPER, async (req, res) => {
       textChanged ? 1 : 0,
       v.str(b.emergency_phone, 'Notfallnummer Einsatzleitung', { max: 50 }),
       v.int(b.noshow_minutes, 'No-Show-Toleranz', { min: 1, max: 240 }) || 15,
+      v.bool(b.require_basic_qualification, old.require_basic_qualification),
+      hhmm(b.night_start, 'Nacht ab', old.night_start),
+      hhmm(b.night_end, 'Nacht bis', old.night_end),
+      numOr(b.night_pct, 'Nachtzuschlag', old.night_pct, 0, 300),
+      numOr(b.sunday_pct, 'Sonntagszuschlag', old.sunday_pct, 0, 300),
+      numOr(b.holiday_pct, 'Feiertagszuschlag', old.holiday_pct, 0, 300),
+      b.holiday_state === undefined ? old.holiday_state : v.oneOf(b.holiday_state, 'Bundesland', payroll.STATES, { required: true }),
+      v.bool(b.bill_sunday_holiday, old.bill_sunday_holiday),
+      numOr(b.vat_rate, 'USt-Satz', old.vat_rate, 0, 30),
+      b.payment_days === undefined ? old.payment_days : v.int(b.payment_days, 'Zahlungsziel', { required: true, min: 0, max: 120 }),
+      strOr(b.tax_number, 'Steuernummer', old.tax_number, 50),
+      strOr(b.vat_id, 'USt-IdNr.', old.vat_id, 30),
+      strOr(b.iban, 'IBAN', old.iban, 40),
+      strOr(b.bic, 'BIC', old.bic, 20),
+      strOr(b.bank_name, 'Bank', old.bank_name, 120),
+      b.invoice_prefix === undefined ? old.invoice_prefix : (() => {
+        const x = v.str(b.invoice_prefix, 'Rechnungspräfix', { required: true, max: 10 });
+        if (!/^[A-Za-z0-9-]+$/.test(x)) throw bad('Rechnungspräfix: nur Buchstaben, Ziffern und Bindestrich.');
+        return x;
+      })(),
     ]
   );
   const changes = {};
-  for (const k of ['name', 'address', 'retention_days', 'geofence_mode', 'max_shift_hours', 'control_grace_minutes', 'emergency_phone', 'noshow_minutes']) {
-    if (old[k] !== row[k]) changes[k] = { alt: old[k], neu: row[k] };
+  for (const k of Object.keys(row)) {
+    if (['privacy_text', 'privacy_version', 'updated_at'].includes(k)) continue;
+    if (String(old[k]) !== String(row[k])) changes[k] = { alt: old[k], neu: row[k] };
   }
   if (textChanged) changes.privacy_text = 'geändert (Mitarbeiter müssen erneut bestätigen)';
   await audit(req, 'settings_update', 'company', 1, changes);
@@ -144,8 +177,9 @@ router.get('/objects', ADMIN, async (req, res) => {
 router.get('/objects/:id', ADMIN, async (req, res) => {
   const o = await visibleObject(req.user, idParam(req));
   const cps = await db.many('SELECT id, name, active, qr_generated_at FROM checkpoints WHERE object_id = $1 ORDER BY name', [o.id]);
+  const req2 = await db.many('SELECT type_id FROM object_required_qualifications WHERE object_id = $1', [o.id]);
   delete o.qr_token;
-  res.json({ ...o, checkpoints: cps, qr_url: null });
+  res.json({ ...o, checkpoints: cps, qr_url: null, required_qualification_ids: req2.map((x) => x.type_id) });
 });
 
 function objectInput(b) {
@@ -165,6 +199,17 @@ function objectInput(b) {
   };
 }
 
+/** Pflicht-Qualifikationen eines Objekts speichern (nur wenn im Formular mitgeschickt). */
+async function saveRequiredQuals(objectId, b) {
+  if (b.required_qualification_ids === undefined) return null;
+  const ids = v.intArray(b.required_qualification_ids, 'Pflicht-Qualifikationen');
+  await db.tx(async (t) => {
+    await t.query('DELETE FROM object_required_qualifications WHERE object_id = $1', [objectId]);
+    for (const tid of ids) await t.query('INSERT INTO object_required_qualifications(object_id, type_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [objectId, tid]);
+  });
+  return ids;
+}
+
 router.post('/objects', SUPER, async (req, res) => {
   const o = objectInput(req.body);
   const row = await db.one(
@@ -172,6 +217,7 @@ router.post('/objects', SUPER, async (req, res) => {
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
     [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, qr.createToken('o'), o.customer_id]
   );
+  await saveRequiredQuals(row.id, req.body);
   await audit(req, 'create', 'object', row.id, o);
   res.status(201).json({ id: row.id });
 });
@@ -186,7 +232,9 @@ router.put('/objects/:id', SUPER, async (req, res) => {
        control_interval_min=$8, max_shift_hours=$9, notes=$10, active=$11, customer_id=$13 WHERE id=$12`,
     [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, id, o.customer_id]
   );
+  const rq = await saveRequiredQuals(id, req.body);
   const changes = {};
+  if (rq) changes.pflicht_qualifikationen = rq;
   for (const k of Object.keys(o)) if (String(old[k]) !== String(o[k])) changes[k] = { alt: old[k], neu: o[k] };
   await audit(req, 'update', 'object', id, changes);
   res.json({ ok: true });
@@ -325,6 +373,7 @@ function subInput(b) {
     v.str(b.phone, 'Telefon', { max: 50 }),
     v.str(b.address, 'Adresse', { max: 300 }),
     v.bool(b.active, true),
+    v.num(b.hourly_rate, 'Verrechnungssatz', { min: 0, max: 500 }),
   ];
 }
 
@@ -332,7 +381,7 @@ router.post('/subcontractors', SUPER, async (req, res) => {
   const b = req.body;
   const result = await db.tx(async (t) => {
     const s = (await t.query(
-      'INSERT INTO subcontractors(name, contact_name, email, phone, address, active) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', subInput(b))).rows[0];
+      'INSERT INTO subcontractors(name, contact_name, email, phone, address, active, hourly_rate) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', subInput(b))).rows[0];
     const asg = await saveSubAssignments(t, s.id, b);
     let adminUser = null;
     // Optional direkt einen Admin-Zugang anlegen
@@ -354,7 +403,7 @@ router.put('/subcontractors/:id', SUPER, async (req, res) => {
   const id = idParam(req);
   await db.tx(async (t) => {
     const s = (await t.query(
-      'UPDATE subcontractors SET name=$1, contact_name=$2, email=$3, phone=$4, address=$5, active=$6 WHERE id=$7 RETURNING *',
+      'UPDATE subcontractors SET name=$1, contact_name=$2, email=$3, phone=$4, address=$5, active=$6, hourly_rate=$7 WHERE id=$8 RETURNING *',
       [...subInput(req.body), id])).rows[0];
     if (!s) throw notFound();
     const asg = await saveSubAssignments(t, id, req.body);

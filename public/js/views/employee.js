@@ -1,6 +1,6 @@
 // Mobil-Ansicht für Wachpersonal: Dienststatus, QR-Scan mit GPS, Kontrollgänge, Historie
 import { get, post } from '../api.js';
-import { html, raw, toast, noHttpsNotice, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge } from '../ui.js';
+import { html, raw, toast, noHttpsNotice, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge, isoDate } from '../ui.js';
 import { router, logout, start, state } from '../app.js';
 import { accountView } from './shared.js';
 import { planView, logbookView, signoffView, sosView } from './employee-extra.js';
@@ -406,11 +406,16 @@ async function scanView(action) {
 
 async function history() {
   root.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-  const d = await get('/my/shifts', { days: 30 });
+  const month = isoDate().slice(0, 7);
+  const [d, ts] = await Promise.all([get('/my/shifts', { days: 30 }), get('/my/timesheet', { month }).catch(() => null)]);
   root.innerHTML = String(html`
     <section>
       <h2 class="page-title">Meine Dienste <small>(30 Tage)</small></h2>
-      <div class="card stat-inline"><span>Summe abgeschlossene Dienste</span><strong>${fmtHours(d.totalHours)} Std.</strong></div>
+      ${ts ? html`<div class="card month-card"><h3>${new Date(`${month}-15T12:00:00Z`).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</h3>
+        <div class="mc-grid"><div><strong>${fmtHours(ts.total)}</strong><span>Stunden</span></div><div><strong>${fmtHours(ts.night)}</strong><span>Nacht</span></div>
+          <div><strong>${fmtHours(ts.sunday)}</strong><span>Sonntag</span></div><div><strong>${fmtHours(ts.holiday)}</strong><span>Feiertag</span></div></div>
+        ${ts.can_pdf ? html`<a class="btn btn-sm" href="/api/my/timesheet.pdf?month=${month}" target="_blank" rel="noopener">📄 Stundenzettel (PDF)</a>` : ''}</div>` : ''}
+      <div class="card stat-inline"><span>Summe abgeschlossene Dienste (30 Tage)</span><strong>${fmtHours(d.totalHours)} Std.</strong></div>
       ${d.shifts.length ? html`<ul class="shift-list">${d.shifts.map((s) => html`
         <li data-id="${s.id}">
           <div class="sl-main"><strong>${s.object_name}</strong>

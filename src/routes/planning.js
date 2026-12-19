@@ -9,6 +9,8 @@ const { bad, notFound, conflict, forbidden } = require('../services/errors');
 const { audit } = require('../services/audit');
 const { objectScope, SUB_OBJECTS_SQL } = require('../services/scope');
 const plan = require('../services/plan');
+const quals = require('../services/quals');
+const payroll = require('../services/payroll');
 
 const router = express.Router();
 const SUPER = requireRole('superadmin');
@@ -228,8 +230,14 @@ router.get('/plan', ADMIN, async (req, res) => {
       s.display_name = 'anderes Personal';
     }
   }
+  // Qualifikationsprüfung für bereits besetzte Schichten (z. B. Nachweis inzwischen abgelaufen)
+  const check = await quals.loader(db, [...new Set(shifts.filter((s) => s.user_id).map((s) => s.user_id))], [...new Set(shifts.map((s) => s.object_id))]);
+  for (const s of shifts) {
+    s.qual_issues = s.user_id && s.display_name !== 'anderes Personal' && !s.shift_id ? check(s.user_id, s.object_id, s.starts_at) : [];
+  }
+  const state = (await db.one('SELECT holiday_state FROM company WHERE id = 1')) || { holiday_state: 'BW' };
   const summary = shifts.reduce((a, s) => { a[s.status] = (a[s.status] || 0) + 1; return a; }, {});
-  res.json({ from, to, objects: await planObjects(req.user), users: await assignableUsers(req.user), shifts, summary });
+  res.json({ from, to, objects: await planObjects(req.user), users: await assignableUsers(req.user), shifts, summary, holidays: payroll.holidaysBetween(from, to, state.holiday_state) });
 });
 
 /** Darf der Mitarbeiter am Objekt eingesetzt werden (Subunternehmer-Zuordnung)? */
@@ -246,6 +254,9 @@ async function assignChecks(q, req, { userId, objectId, startsAt, endsAt, exclud
   if (!userId) return [];
   const u = await userAllowedAtObject(q, userId, objectId);
   if (req.user.role === 'sub_admin' && u.subcontractor_id !== req.user.subcontractor_id) throw forbidden('Sie können nur eigene Mitarbeiter einplanen.');
+  // Fehlende oder abgelaufene Pflichtnachweise blockieren die Einplanung (nicht übergehbar)
+  const issues = await quals.issuesFor(q, userId, objectId, startsAt);
+  if (issues.length) throw conflict(`${u.display_name} darf hier nicht eingesetzt werden: ${issues.join(' ')}`, { code: 'qualification', issues });
   return plan.checkAssignment(q, { userId, startsAt, endsAt, excludeId });
 }
 

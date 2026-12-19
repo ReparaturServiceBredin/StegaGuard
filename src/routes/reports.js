@@ -11,6 +11,7 @@ const { fmtDateTime, fmtDate, fmtHours, SCAN_TYPES } = require('../services/form
 const { tablePdf } = require('../services/pdf');
 const { audit } = require('../services/audit');
 
+const { csv } = require('../services/csv');
 const router = express.Router();
 const ADMIN = requireRole('superadmin', 'sub_admin');
 
@@ -51,19 +52,6 @@ router.get('/reports/hours', ADMIN, async (req, res) => {
 });
 
 /* ---------------- Export ---------------- */
-
-function csv(rows, columns) {
-  const esc = (val) => {
-    if (val == null) return '';
-    let s = String(val);
-    // Schutz vor CSV-Formel-Injection in Excel
-    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = "'" + s;
-    return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lines = [columns.map((c) => esc(c.header)).join(';')];
-  for (const r of rows) lines.push(columns.map((c) => esc(r[c.key])).join(';'));
-  return '\uFEFF' + lines.join('\r\n') + '\r\n';
-}
 
 async function companyName() {
   const c = await db.one('SELECT name FROM company WHERE id = 1');

@@ -102,7 +102,8 @@ export async function submitting(btn, fn) {
   try {
     return await fn();
   } catch (e) {
-    toast(e.message, 'error', 6000);
+    // Hinweise mit Rückfrage (409 code=warnings) zeigt der Aufrufer als Dialog an
+    if (e.code !== 'warnings') toast(e.message, 'error', 6000);
     throw e;
   } finally {
     btn.disabled = false;
@@ -162,8 +163,9 @@ export const ALERT_TYPES = {
   no_show: 'Nicht angetreten',
   sos: 'NOTRUF',
   incident: 'Kritisches Ereignis',
+  qualification: 'Nachweis / Qualifikation',
 };
-export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red' };
+export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red', qualification: 'orange' };
 export const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 export const SEVERITY = { info: ['Info', 'gray'], important: ['Wichtig', 'orange'], critical: ['Kritisch', 'red'] };
 export const PLAN_STATUS = {
@@ -214,4 +216,13 @@ export function noHttpsNotice(compact = false) {
     ${compact ? '' : html`<br>Alle anderen Funktionen können Sie normal ausprobieren: Live-Übersicht, Warnungen, Protokolle, Stundenauswertung, Exporte (CSV/PDF), QR-Codes und die Verwaltung von Filialen, Objekten, Subunternehmern und Mitarbeitern. Die Beispieldaten der letzten 14 Tage zeigen, wie Scans und Warnungen im Echtbetrieb aussehen.`}
     <br><small>Mit eigener Domain (oder kostenloser sslip.io-Adresse) und HTTPS ist der Scan sofort verfügbar.</small>
   </div>`;
+}
+
+export const fmtMoney = (n) => (n == null || n === '' ? '–' : Number(n).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }));
+export const QUAL_STATUS = { ok: ['gültig', 'green'], valid: ['gültig', 'green'], soon: ['läuft bald ab', 'orange'], expired: ['abgelaufen', 'red'], missing: ['§34a fehlt', 'red'] };
+export function monthLabel(m) {
+  return new Date(`${m}-15T12:00:00Z`).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+export function currentMonth() {
+  return isoDate().slice(0, 7);
 }

@@ -1,5 +1,5 @@
 // Gemeinsame Ansichten (Konto)
-import { post } from '../api.js';
+import { get, post } from '../api.js';
 import { html, toast, formData, submitting, ROLES } from '../ui.js';
 import { logout, state } from '../app.js';
 
@@ -9,6 +9,19 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 export function accountView(root, me) {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (me.role === 'employee') {
+    get('/my/qualifications').then((q) => {
+      const box = root.querySelector('#myquals');
+      if (!box) return;
+      const d = (x) => (x ? x.split('-').reverse().join('.') : '');
+      const st = { valid: ['gültig', 'green'], soon: ['läuft bald ab', 'orange'], expired: ['abgelaufen', 'red'] };
+      box.innerHTML = String(html`<h3>🪪 Meine Nachweise</h3>
+        ${q.bewacher_id ? html`<p class="small">Bewacher-ID: <strong>${q.bewacher_id}</strong></p>` : ''}
+        ${q.qualifications.length ? html`<ul class="qual-list">${q.qualifications.map((x) => html`<li><span>${x.name}${x.valid_until ? html`<br><small class="muted">gültig bis ${d(x.valid_until)}</small>` : html`<br><small class="muted">unbefristet</small>`}</span>
+          <span class="badge ${st[x.status][1]}">${st[x.status][0]}</span></li>`)}</ul>` : html`<p class="muted small">Keine Nachweise hinterlegt.</p>`}
+        ${q.qualifications.some((x) => x.status !== 'valid') ? html`<p class="notice warn">Bitte den erneuerten Nachweis rechtzeitig bei der Einsatzleitung abgeben – ohne gültigen Nachweis ist keine Einplanung möglich.</p>` : ''}`);
+    }).catch(() => {});
+  }
   root.innerHTML = String(html`
     <section class="account">
       <h2 class="page-title">Mein Konto</h2>
@@ -21,6 +34,7 @@ export function accountView(root, me) {
           ${me.personnelNo ? html`<dt>Personalnr.</dt><dd>${me.personnelNo}</dd>` : ''}
         </dl>
       </div>
+      ${me.role === 'employee' ? html`<div class="card" id="myquals"><h3>🪪 Meine Nachweise</h3><div class="loading"><div class="spinner"></div></div></div>` : ''}
       ${!standalone ? html`<div class="card">
         <h3>📲 Als App installieren</h3>
         ${ios ? html`<p>Safari: Teilen-Symbol <b>□↑</b> antippen → <b>„Zum Home-Bildschirm“</b>.</p>`

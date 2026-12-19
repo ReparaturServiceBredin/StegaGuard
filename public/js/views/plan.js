@@ -47,16 +47,18 @@ export async function planView(main, me) {
     const cell = (o, d) => data.shifts.filter((s) => s.object_id === o.id && isoDate(new Date(s.starts_at)) === d);
     const today = isoDate();
     main.querySelector('#sum').innerHTML = String(html`${Object.entries(PLAN_STATUS).map(([k, [label, kind]]) => (data.summary[k] ? html`<span class="badge ${kind}">${data.summary[k]} ${label}</span>` : ''))}
+      ${data.shifts.some((s) => s.qual_issues && s.qual_issues.length) ? html`<span class="badge red">⚠ ${data.shifts.filter((s) => s.qual_issues && s.qual_issues.length).length} ohne gültigen Nachweis</span>` : ''}
       ${data.shifts.some((s) => s.flags.length) ? html`<span class="badge orange">${data.shifts.filter((s) => s.flags.length).length} mit Abweichung</span>` : ''}`);
     main.querySelector('#grid').innerHTML = String(html`<table class="table plan-grid">
-      <thead><tr><th class="obj-name">Objekt</th>${days.map((d, i) => html`<th class="${d === today ? 'today' : ''}">${WEEKDAYS[i]}<br><small>${d.slice(8, 10)}.${d.slice(5, 7)}.</small></th>`)}</tr></thead>
+      <thead><tr><th class="obj-name">Objekt</th>${days.map((d, i) => html`<th class="${d === today ? 'today' : ''} ${data.holidays && data.holidays[d] ? 'holiday' : ''}" title="${(data.holidays && data.holidays[d]) || ''}">${WEEKDAYS[i]}<br><small>${d.slice(8, 10)}.${d.slice(5, 7)}.</small>${data.holidays && data.holidays[d] ? html`<span class="hol">${data.holidays[d]}</span>` : ''}</th>`)}</tr></thead>
       <tbody>${objs.map((o) => html`<tr><th class="obj-name">${o.name}<small>${o.customer_name || o.branch_name}</small></th>
         ${days.map((d) => html`<td class="${d === today ? 'today' : ''}">
           ${cell(o, d).map((s) => {
             const [label, kind] = PLAN_STATUS[s.status];
             const dev = s.flags.map((f) => (f.type === 'late' ? `+${f.minutes}′` : `−${f.minutes}′ früher`)).join(' ');
-            return html`<button class="chip st-${kind}" data-ps="${s.id}" title="${label}${dev ? ` · ${dev}` : ''}">
-              <b>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)}</b><span>${s.display_name || 'offen'}</span>
+            const q = s.qual_issues && s.qual_issues.length;
+            return html`<button class="chip st-${kind} ${q ? 'qual-warn' : ''}" data-ps="${s.id}" title="${label}${dev ? ` · ${dev}` : ''}${q ? ` · ${s.qual_issues.join(' ')}` : ''}">
+              <b>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)}</b><span>${q ? '⚠ ' : ''}${s.display_name || 'offen'}</span>
               <small>${label}${dev ? html` · <em>${dev}</em>` : ''}</small></button>`;
           })}
           ${sup ? html`<button class="chip-add" data-add="${o.id}|${d}" aria-label="Schicht hinzufügen">+</button>` : ''}
@@ -88,6 +90,7 @@ export async function planView(main, me) {
         ${started ? html`<dt>Ist</dt><dd>${fmtDateTime(s.actual_started_at)} – ${s.actual_ended_at ? fmtTime(s.actual_ended_at) : 'läuft'}
           ${s.flags.map((f) => badge(f.type === 'late' ? `${f.minutes} Min. zu spät` : `${f.minutes} Min. zu früh beendet`, 'orange'))}</dd>` : ''}
       </dl>
+      ${s.qual_issues && s.qual_issues.length ? html`<div class="notice warn">⚠ <strong>${s.display_name}</strong> darf hier aktuell nicht eingesetzt werden:<br>${s.qual_issues.join(' ')}<br><small>Nachweis unter „Personal &amp; §34a“ erneuern oder andere Wachperson einplanen.</small></div>` : ''}
       ${s.can_assign || sup ? html`<form id="pf" class="form-grid">
         <label class="span2">Wachperson<select name="user_id" ${started || !s.can_assign ? 'disabled' : ''}>${userOptions(s.user_id)}</select></label>
         ${sup && !started ? html`<label>Beginn<input type="datetime-local" name="starts_at" value="${toLocalInput(s.starts_at)}" required></label>

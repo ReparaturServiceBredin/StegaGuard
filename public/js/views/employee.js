@@ -3,6 +3,7 @@ import { get, post } from '../api.js';
 import { html, raw, toast, noHttpsNotice, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge } from '../ui.js';
 import { router, logout, start, state } from '../app.js';
 import { accountView } from './shared.js';
+import { planView, logbookView, signoffView, sosView } from './employee-extra.js';
 
 let root;
 let me;
@@ -14,11 +15,13 @@ export function mountEmployee(app, user) {
       <header class="emp-head">
         <div class="brand"><img src="/icons/icon.svg" alt="" width="30" height="30"><span>StegaGuard</span></div>
         <div class="emp-user">${me.displayName}${me.subcontractorName ? html`<small>${me.subcontractorName}</small>` : ''}</div>
+        <a class="sos-btn" href="#/sos" aria-label="Notruf">SOS</a>
       </header>
       <div class="emp-banner">${noHttpsNotice(true)}</div>
       <main id="emp-main" class="emp-main"></main>
       <nav class="emp-nav">
         <a href="#/" data-nav="/"><span>🛡️</span>Dienst</a>
+        <a href="#/plan" data-nav="/plan"><span>📅</span>Plan</a>
         <a href="#/history" data-nav="/history"><span>🕘</span>Historie</a>
         <a href="#/account" data-nav="/account"><span>👤</span>Konto</a>
       </nav>
@@ -34,6 +37,10 @@ export function mountEmployee(app, user) {
     [/^\/$/, home],
     [/^\/scan\/(check_in|check_out|control|auto)$/, scanView],
     [/^\/history$/, history],
+    [/^\/plan$/, () => planView(root)],
+    [/^\/logbook$/, () => logbookView(root)],
+    [/^\/signoff\/(\d+)$/, (id) => signoffView(root, id)],
+    [/^\/sos$/, () => sosView(root, me)],
     [/^\/account$/, () => accountView(root, me)],
   ], '/');
 }
@@ -55,9 +62,15 @@ async function home() {
   const s = st.shift;
 
   if (!s) {
+    const recent = await get('/my/shifts', { days: 2 }).catch(() => ({ shifts: [] }));
+    const pending = recent.shifts.filter((x) => x.needs_signoff);
+    const n = st.nextPlanned;
     root.innerHTML = String(html`
       <section class="duty-off">
         <div class="status-pill off">Nicht im Dienst</div>
+        ${pending.map((x) => html`<a class="card warn-card link-card" href="#/signoff/${x.id}">✍️ <b>Unterschrift ausstehend:</b> ${x.object_name}, ${fmtDate(x.started_at)} – jetzt abschließen ›</a>`)}
+        ${n ? html`<div class="card next-card"><small>Nächste Schicht</small><strong>${n.object_name}</strong>
+          <span>${fmtDate(n.starts_at)} · ${fmtTime(n.starts_at)}–${fmtTime(n.ends_at)} Uhr</span>${n.object_address ? html`<small class="muted">${n.object_address}</small>` : ''}</div>` : ''}
         <button class="big-btn start" data-go="check_in"><span class="big-ico">▶</span>Dienst beginnen</button>
         <p class="muted center">Am Objekt den QR-Code scannen. Ihr Standort wird nur im Moment des Scans erfasst.</p>
       </section>`);
@@ -77,6 +90,9 @@ async function home() {
           <div><small>Dienstzeit</small><strong id="elapsed" class="mono">–</strong><small>${s.controlCount} Kontrollscans</small></div>
         </div>
       </div>
+      ${s.handover && s.handover.length ? html`<div class="card handover-card"><b>📋 Übergabe / Hinweise der Vorschicht</b>
+        <ul>${s.handover.map((h) => html`<li class="sev-${h.severity}"><small>${fmtDateTime(h.created_at)} · ${h.display_name || ''}</small>${h.text}</li>`)}</ul></div>` : ''}
+      ${s.instructions ? html`<details class="card instr-card"><summary><b>📌 Dienstanweisung${s.orderTitle ? ` – ${s.orderTitle}` : ''}</b></summary><p class="pre">${s.instructions}</p></details>` : ''}
       ${s.overdue ? html`<div class="card warn-card">⚠️ Sie sind seit über ${s.maxShiftHours} Stunden im Dienst. Haben Sie vergessen, den Dienst zu beenden? Bitte jetzt auschecken oder die Einsatzleitung informieren.</div>` : ''}
       ${s.controlIntervalMin ? html`
       <div class="card control-card" id="ctrl">
@@ -86,8 +102,10 @@ async function home() {
       </div>` : ''}
       <div class="btn-stack">
         <button class="big-btn control" data-go="control"><span class="big-ico">⟳</span>Kontrollscan</button>
+        <a class="big-btn logbook" href="#/logbook"><span class="big-ico">📓</span>Wachbuch${s.incidentCount ? ` (${s.incidentCount})` : ''}</a>
         <button class="big-btn stop" data-go="check_out"><span class="big-ico">■</span>Dienst beenden</button>
       </div>
+      ${s.requireSignature ? html`<p class="muted small center">✍️ Nach Dienstende unterschreibt der Kunde den Leistungsnachweis auf diesem Handy.</p>` : ''}
       ${s.controlIntervalMin && notifSupported && Notification.permission === 'default' ? html`
         <button class="btn btn-block" id="notif">🔔 Erinnerungen für Kontrollgänge aktivieren</button>` : ''}
       ${s.controlIntervalMin && notifSupported && Notification.permission === 'denied' ? html`
@@ -372,9 +390,12 @@ async function scanView(action) {
           <dt>Entfernung</dt><dd>${r.distance} m ${r.accuracy ? html`<small>(GPS ± ${Math.round(r.accuracy)} m)</small>` : ''}</dd>
           ${r.hours != null ? html`<dt>Dienstzeit</dt><dd>${fmtHours(r.hours)} Std.</dd>` : ''}
         </dl>
-        <button class="btn btn-primary btn-block btn-lg" id="done">Fertig</button>
+        ${r.signoff && r.signoff.needsSignature ? html`<a class="btn btn-primary btn-block btn-lg" href="#/signoff/${r.shiftId}">✍️ Weiter zur Kundenunterschrift</a>`
+    : html`${r.signoff && r.signoff.reportMode !== 'none' ? html`<p class="muted small">📧 Der Leistungsnachweis wird automatisch an den Kunden gesendet.</p>` : ''}
+        <button class="btn btn-primary btn-block btn-lg" id="done">Fertig</button>`}
       </div>`);
-    root.querySelector('#done').onclick = () => { location.hash = '#/'; };
+    const d = root.querySelector('#done');
+    if (d) d.onclick = () => { location.hash = '#/'; };
   };
 
   stepGps();
@@ -395,12 +416,14 @@ async function history() {
           <div class="sl-main"><strong>${s.object_name}</strong>
             <span>${fmtDate(s.started_at)} · ${fmtTime(s.started_at)}–${s.ended_at ? fmtTime(s.ended_at) : 'läuft'}</span></div>
           <div class="sl-side"><strong>${s.ended_at ? fmtHours(s.hours) + ' h' : badge('aktiv', 'green')}</strong>
-            <span>${s.outside_count > 0 ? badge('außerhalb', 'red') : ''}${s.missed_count > 0 ? badge(`${s.missed_count}× verpasst`, 'orange') : ''}${s.corrected ? badge('korrigiert', 'gray') : ''}</span></div>
+            <span>${s.needs_signoff ? badge('Unterschrift fehlt', 'orange') : ''}${s.outside_count > 0 ? badge('außerhalb', 'red') : ''}${s.missed_count > 0 ? badge(`${s.missed_count}× verpasst`, 'orange') : ''}${s.corrected ? badge('korrigiert', 'gray') : ''}</span></div>
         </li>`)}</ul>` : emptyState('Noch keine Dienste in den letzten 30 Tagen.')}
     </section>`);
   on(root, 'click', '[data-id]', async (e, li) => {
     const s = await get(`/my/shifts/${li.dataset.id}`);
+    const needs = d.shifts.find((x) => String(x.id) === li.dataset.id)?.needs_signoff;
     modal(s.object_name, html`
+      ${needs ? html`<a class="btn btn-primary btn-block" href="#/signoff/${s.id}" data-close>✍️ Kundenunterschrift einholen</a>` : ''}
       <p>${fmtDateTime(s.started_at)} – ${s.ended_at ? fmtDateTime(s.ended_at) : 'läuft'}</p>
       ${s.note ? html`<p class="notice">Korrektur: ${s.note}</p>` : ''}
       <ul class="timeline">${s.scans.map((x) => html`<li class="${x.inside_geofence ? '' : 'bad'}">

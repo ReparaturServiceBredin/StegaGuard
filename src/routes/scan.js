@@ -73,7 +73,9 @@ router.get('/my/status', EMP, async (req, res) => {
 router.get('/my/shifts', EMP, async (req, res) => {
   const days = v.int(req.query.days, 'Tage', { min: 1, max: 365 }) || 30;
   const shifts = await db.many(
-    `SELECT s.id, s.started_at, s.ended_at, s.corrected, s.note, o.name AS object_name,
+    `SELECT s.id, s.started_at, s.ended_at, s.corrected, s.note, o.name AS object_name, s.object_id, s.planned_shift_id,
+            s.report_sent_at, s.signature_skipped_reason,
+            EXISTS (SELECT 1 FROM shift_signatures g WHERE g.shift_id = s.id AND g.signer_role = 'customer') AS customer_signed,
             EXTRACT(EPOCH FROM (COALESCE(s.ended_at, now()) - s.started_at)) / 3600 AS hours,
             (SELECT count(*) FROM scans sc WHERE sc.shift_id = s.id AND sc.type = 'control') AS control_count,
             (SELECT count(*) FROM scans sc WHERE sc.shift_id = s.id AND NOT sc.inside_geofence) AS outside_count,
@@ -83,6 +85,14 @@ router.get('/my/shifts', EMP, async (req, res) => {
       ORDER BY s.started_at DESC`,
     [req.user.id, days]
   );
+  // Offene Abschlüsse: Unterschrift erforderlich, Dienst vor < 24 Std. beendet, noch nicht erledigt
+  for (const s of shifts) {
+    s.needs_signoff = false;
+    if (s.ended_at && Date.now() - new Date(s.ended_at) < 24 * 3600000 && !s.customer_signed && !s.signature_skipped_reason && !s.report_sent_at) {
+      const order = await report.orderForShift(db, s);
+      s.needs_signoff = !!(order && order.require_signature);
+    }
+  }
   const totals = shifts.reduce((t, s) => (s.ended_at ? t + Number(s.hours) : t), 0);
   res.json({ shifts, totalHours: totals });
 });

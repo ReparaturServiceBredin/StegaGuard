@@ -1,5 +1,6 @@
 // Verwaltungsoberfläche: Layout, Navigation, Routing
-import { html, noHttpsNotice } from '../ui.js';
+import { html, noHttpsNotice, fmtTime, toast } from '../ui.js';
+import { get, post } from '../api.js';
 import { router, logout } from '../app.js';
 import { accountView } from './shared.js';
 
@@ -10,7 +11,10 @@ export function mountAdmin(app, me) {
     ['/alerts', '⚠️', 'Warnungen'],
     ['/protocol', '📋', 'Protokoll'],
     ['/reports', '⏱️', 'Stunden'],
+    ['/plan', '📅', 'Dienstplan'],
+    ['/logbook', '📓', 'Wachbuch'],
     null,
+    sup && ['/customers', '🧾', 'Kunden & Aufträge'],
     ['/objects', '🏢', 'Objekte'],
     sup && ['/branches', '📍', 'Filialen'],
     sup && ['/subcontractors', '🤝', 'Subunternehmer'],
@@ -65,6 +69,9 @@ export function mountAdmin(app, me) {
     [/^\/alerts$/, lazy('./dashboard.js', 'alertsView')],
     [/^\/protocol$/, lazy('./protocol.js', 'protocolView')],
     [/^\/reports$/, lazy('./protocol.js', 'reportsView')],
+    [/^\/plan$/, lazy('./plan.js', 'planView')],
+    [/^\/logbook$/, lazy('./logbook.js', 'logbookView')],
+    [/^\/customers$/, lazy('./customers.js', 'customersView')],
     [/^\/objects$/, lazy('./objects.js', 'objectsView')],
     [/^\/objects\/(new|\d+)$/, lazy('./objects.js', 'objectEditView')],
     [/^\/branches$/, lazy('./manage.js', 'branchesView')],
@@ -75,4 +82,55 @@ export function mountAdmin(app, me) {
     [/^\/qr-print$/, lazy('./manage.js', 'qrPrintView')],
     [/^\/account$/, () => accountView(main, me)],
   ], '/dashboard');
+  watchSos(app);
+}
+
+/* ---------- Notruf-Überwachung: rotes Vollbild-Banner mit Ton, bis quittiert ---------- */
+let sosTimer = null;
+function watchSos(app) {
+  clearInterval(sosTimer);
+  const box = document.createElement('div');
+  box.className = 'sos-overlay';
+  box.hidden = true;
+  document.body.appendChild(box);
+  let audioCtx = null;
+  const beep = () => {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'square';
+      o.frequency.value = 880;
+      g.gain.value = 0.08;
+      o.connect(g).connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + 0.35);
+    } catch { /* Ton erst nach Benutzerinteraktion möglich */ }
+  };
+  const check = async () => {
+    if (!document.body.contains(app.querySelector('.admin-shell'))) { clearInterval(sosTimer); box.remove(); return; }
+    let list;
+    try { list = await get('/alerts/sos-open'); } catch { return; }
+    if (!list.length) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = String(html`<div class="sos-box" role="alertdialog" aria-label="Notruf">
+      <h2>🚨 NOTRUF</h2>
+      ${list.map((a) => html`<div class="sos-item">
+        <div><b>${a.display_name || 'Unbekannt'}</b>${a.personnel_no ? ` (${a.personnel_no})` : ''} · ausgelöst ${fmtTime(a.created_at)} Uhr</div>
+        <div>${a.object_name ? html`${a.object_name}${a.object_address ? `, ${a.object_address}` : ''}` : 'nicht im Dienst / Objekt unbekannt'}</div>
+        <div class="sos-actions">
+          ${a.lat != null ? html`<a class="btn" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${a.lat}&mlon=${a.lng}#map=18/${a.lat}/${a.lng}">📍 Standort (± ${Math.round(a.accuracy_m || 0)} m)</a>` : html`<span class="muted">kein Standort</span>`}
+          ${a.phone ? html`<a class="btn" href="tel:${a.phone.replace(/[^\d+]/g, '')}">📞 ${a.phone}</a>` : ''}
+          <button class="btn btn-danger" data-sos-ack="${a.id}">Übernommen – quittieren</button>
+        </div></div>`)}
+      <p class="small">Bei Gefahr für Leib und Leben: 110 / 112 verständigen.</p></div>`);
+    beep();
+  };
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sos-ack]');
+    if (!b) return;
+    await post(`/alerts/${b.dataset.sosAck}/ack`).then(() => { toast('Notruf quittiert – Mitarbeiter sieht die Rückmeldung.', 'success'); check(); }).catch((er) => toast(er.message, 'error'));
+  });
+  check();
+  sosTimer = setInterval(check, 10000);
 }

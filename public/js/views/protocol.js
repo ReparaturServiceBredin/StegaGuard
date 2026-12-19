@@ -1,10 +1,10 @@
 // Protokoll (Dienste/Scans), Dienst-Details mit Korrektur, Stundenauswertung
-import { get, put, downloadUrl } from '../api.js';
-import { html, raw, on, toast, modal, formData, submitting, fmtDateTime, fmtTime, fmtDate, fmtHours, isoDate, toLocalInput, fromLocalInput, SCAN_TYPES, ALERT_TYPES, badge, emptyState } from '../ui.js';
+import { get, put, post, downloadUrl } from '../api.js';
+import { html, raw, on, toast, modal, formData, submitting, fmtDateTime, fmtTime, fmtDate, fmtHours, isoDate, toLocalInput, fromLocalInput, SCAN_TYPES, ALERT_TYPES, ALERT_COLORS, SEVERITY, badge, emptyState, signatureSvg, photoThumbs } from '../ui.js';
 import { createMap, dotIcon } from '../map.js';
 
 /** Filterleiste (Zeitraum, Filiale, Objekt, Subunternehmer, Mitarbeiter). Speichert Auswahl in sessionStorage. */
-async function filterBar(el, me, onChange, extra = '') {
+export async function filterBar(el, me, onChange, extra = '') {
   const saved = JSON.parse(sessionStorage.getItem('sg_filter') || '{}');
   const f = { from: isoDate(new Date(Date.now() - 13 * 86400000)), to: isoDate(), ...saved };
   const [branches, objects, users, subs] = await Promise.all([
@@ -115,8 +115,10 @@ export async function openShift(id, me, onChange) {
       <dl class="kv">
         <dt>Objekt</dt><dd>${s.object_name} <small class="muted">(${s.branch_name})</small></dd>
         <dt>Firma</dt><dd>${s.subcontractor_name || 'Hauptfirma'}</dd>
-        <dt>Beginn</dt><dd>${fmtDateTime(s.started_at)}</dd>
-        <dt>Ende</dt><dd>${s.ended_at ? fmtDateTime(s.ended_at) : badge('läuft noch', 'green')}</dd>
+        ${s.customer_name ? html`<dt>Kunde</dt><dd>${s.customer_name}${s.order_title ? html` <small class="muted">· ${s.order_title}</small>` : ''}</dd>` : ''}
+        <dt>Soll</dt><dd>${s.planned_start ? `${fmtDateTime(s.planned_start)} – ${fmtTime(s.planned_end)}` : html`<span class="muted">nicht geplant</span>`}</dd>
+        <dt>Beginn</dt><dd>${fmtDateTime(s.started_at)}${s.planned_start && new Date(s.started_at) - new Date(s.planned_start) > 600000 ? html` ${badge(`${Math.round((new Date(s.started_at) - new Date(s.planned_start)) / 60000)} Min. zu spät`, 'orange')}` : ''}</dd>
+        <dt>Ende</dt><dd>${s.ended_at ? fmtDateTime(s.ended_at) : badge('läuft noch', 'green')}${s.planned_end && s.ended_at && new Date(s.planned_end) - new Date(s.ended_at) > 900000 ? html` ${badge(`${Math.round((new Date(s.planned_end) - new Date(s.ended_at)) / 60000)} Min. zu früh`, 'orange')}` : ''}</dd>
         <dt>Dauer</dt><dd>${s.hours != null ? fmtHours(s.hours) + ' Std.' : '–'}</dd>
         ${s.control_interval_min ? html`<dt>Kontrollintervall</dt><dd>alle ${s.control_interval_min} Min.</dd>` : ''}
         ${s.note ? html`<dt>Notiz</dt><dd>${s.note}</dd>` : ''}
@@ -127,7 +129,17 @@ export async function openShift(id, me, onChange) {
       <tbody>${s.scans.map((x) => html`<tr class="${x.inside_geofence ? '' : 'row-bad'}"><td>${fmtDateTime(x.created_at)}</td><td>${SCAN_TYPES[x.type]}</td><td>${x.checkpoint_name || '–'}</td>
         <td class="num">${Math.round(x.distance_m)} m</td><td class="num">${x.accuracy_m != null ? Math.round(x.accuracy_m) + ' m' : '–'}</td>
         <td><small>${x.lat.toFixed(5)}, ${x.lng.toFixed(5)}</small></td><td><small class="ua" title="${x.user_agent || ''}">${uaShort(x.user_agent)}</small></td></tr>`)}</tbody></table></div>
-      ${s.alerts.length ? html`<h3>Warnungen</h3><ul class="plain">${s.alerts.map((a) => html`<li>${badge(ALERT_TYPES[a.type], a.type === 'missed_control' ? 'orange' : 'red')} ${a.message} <small class="muted">${fmtDateTime(a.created_at)}${a.acknowledged_at ? ' · quittiert' : ''}</small></li>`)}</ul>` : ''}
+      ${s.incidents.length ? html`<h3>Wachbuch</h3><ul class="inc-list">${s.incidents.map((i) => html`<li class="sev-${i.severity}">
+        <div><b>${fmtTime(i.created_at)}</b> ${i.category} ${badge(SEVERITY[i.severity][0], SEVERITY[i.severity][1])}</div><p>${i.text}</p>${photoThumbs(i.photo_ids)}</li>`)}</ul>` : ''}
+      ${s.ended_at ? html`<h3>Leistungsnachweis</h3>
+        <div class="report-box">
+          <div class="sigs">${s.signatures.length ? s.signatures.map((g) => html`<figure>${signatureSvg(g.strokes)}<figcaption>${g.signer_role === 'customer' ? 'Kunde' : 'Wachperson'}: ${g.signer_name}<br><small>${fmtDateTime(g.created_at)}</small></figcaption></figure>`)
+    : html`<p class="muted">${s.signature_skipped_reason ? `Ohne Unterschrift abgeschlossen: ${s.signature_skipped_reason}` : 'Keine Kundenunterschrift.'}</p>`}</div>
+          <p>${s.report_sent_at ? html`📧 Versendet an <b>${s.report_sent_to}</b> am ${fmtDateTime(s.report_sent_at)}` : s.report_error ? html`<span class="muted">Nicht per E-Mail versendet: ${s.report_error}</span>` : html`<span class="muted">Noch nicht versendet.</span>`}</p>
+          <div class="btn-row"><a class="btn btn-sm" href="/api/shifts/${s.id}/report.pdf" target="_blank" rel="noopener">📄 PDF öffnen</a>
+          ${me.role === 'superadmin' ? html`<button class="btn btn-sm" id="send-rep">📧 ${s.report_sent_at ? 'Erneut senden' : 'An Kunden senden'}</button>` : ''}</div>
+        </div>` : ''}
+      ${s.alerts.length ? html`<h3>Warnungen</h3><ul class="plain">${s.alerts.map((a) => html`<li>${badge(ALERT_TYPES[a.type], ALERT_COLORS[a.type] || 'red')} ${a.message} <small class="muted">${fmtDateTime(a.created_at)}${a.acknowledged_at ? ' · quittiert' : ''}</small></li>`)}</ul>` : ''}
       ${s.corrections.length ? html`<h3>Korrekturen</h3><ul class="plain">${s.corrections.map((c) => html`<li><b>${fmtDateTime(c.created_at)}</b> durch ${c.admin_name || '–'}: 
         Beginn ${fmtDateTime(c.old_started_at)} → ${fmtDateTime(c.new_started_at)}, Ende ${c.old_ended_at ? fmtDateTime(c.old_ended_at) : 'offen'} → ${c.new_ended_at ? fmtDateTime(c.new_ended_at) : 'offen'}<br><i>„${c.reason}“</i></li>`)}</ul>` : ''}
       ${me.role === 'superadmin' ? html`
@@ -140,6 +152,8 @@ export async function openShift(id, me, onChange) {
           </form></details>` : ''}
     </div>`, { wide: true, onClose: () => { if (mapCtx) mapCtx.map.remove(); } });
 
+  const sr = m.el.querySelector('#send-rep');
+  if (sr) sr.onclick = () => submitting(sr, () => post(`/shifts/${id}/send-report`)).then(() => toast('Leistungsnachweis versendet.', 'success')).catch(() => {});
   const f = m.el.querySelector('#corr');
   if (f) f.addEventListener('submit', async (e) => {
     e.preventDefault();

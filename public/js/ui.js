@@ -159,8 +159,31 @@ export const ALERT_TYPES = {
   missed_control: 'Kontrollgang verpasst',
   missing_checkout: 'Check-out fehlt',
   blocked_scan: 'Scan blockiert',
+  no_show: 'Nicht angetreten',
+  sos: 'NOTRUF',
+  incident: 'Kritisches Ereignis',
 };
-export const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter' };
+export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red' };
+export const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
+export const SEVERITY = { info: ['Info', 'gray'], important: ['Wichtig', 'orange'], critical: ['Kritisch', 'red'] };
+export const PLAN_STATUS = {
+  planned: ['geplant', 'blue'], open: ['offen', 'orange'], running: ['läuft', 'green'], done: ['erledigt', 'gray'],
+  no_show: ['nicht angetreten', 'red'], unstaffed: ['unbesetzt', 'red'],
+};
+export const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+/** Unterschrift (Vektor-Striche) als SVG darstellen. */
+export function signatureSvg(st, cls = 'sig-svg') {
+  if (!st || !st.strokes) return '';
+  const path = st.strokes.map((l) => l.map((p, i) => `${i ? 'L' : 'M'}${p[0]} ${p[1]}`).join(' ')).join(' ');
+  return raw(`<svg class="${cls}" viewBox="0 0 ${Number(st.w)} ${Number(st.h)}" preserveAspectRatio="xMidYMid meet"><path d="${esc(path)}" fill="none" stroke="#1a2b6d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
+}
+
+/** Foto-Vorschaubilder eines Wachbuch-Eintrags (Klick öffnet groß). */
+export function photoThumbs(ids) {
+  if (!ids || !ids.length) return '';
+  return html`<div class="thumbs">${ids.map((id) => html`<a href="/api/incident-photos/${id}" target="_blank" rel="noopener"><img src="/api/incident-photos/${id}" alt="Foto" loading="lazy"></a>`)}</div>`;
+}
 
 export function badge(text, kind = '') { return html`<span class="badge ${kind}">${text}</span>`; }
 

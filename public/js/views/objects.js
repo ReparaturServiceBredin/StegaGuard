@@ -31,10 +31,11 @@ export async function objectEditView(main, me, idParam) {
   const sup = me.role === 'superadmin';
   const isNew = idParam === 'new';
   if (isNew && !sup) { location.hash = '#/objects'; return; }
-  const [branches, o, settings] = await Promise.all([
+  const [branches, o, settings, customers] = await Promise.all([
     get('/branches'),
     isNew ? Promise.resolve({ radius_m: 150, active: true, lat: null, lng: null, checkpoints: [] }) : get(`/objects/${idParam}`),
     sup ? get('/settings') : Promise.resolve(null),
+    sup ? get('/customers') : Promise.resolve([]),
   ]);
   const ro = !sup ? 'disabled' : '';
   const opt = (v, l, cur) => html`<option value="${v}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${l}</option>`;
@@ -47,6 +48,7 @@ export async function objectEditView(main, me, idParam) {
           <label class="span2">Name<input name="name" value="${o.name || ''}" required ${ro}></label>
           <label>Filiale<select name="branch_id" required ${ro}>${opt('', '– bitte wählen –', o.branch_id)}${branches.map((b) => opt(b.id, b.name, o.branch_id))}</select></label>
           <label>Erlaubter Radius (m)<input type="number" name="radius_m" min="10" max="10000" value="${o.radius_m}" required ${ro}></label>
+          ${sup ? html`<label class="span2">Kunde (Auftraggeber)<select name="customer_id">${opt('', '– kein Kunde –', o.customer_id)}${customers.map((c) => opt(c.id, c.name, o.customer_id))}</select></label>` : ''}
           <label class="span2">Adresse
             <div class="input-row"><input name="address" value="${o.address || ''}" ${ro}>${sup ? html`<button type="button" class="btn" id="geo">📍 Suchen</button>` : ''}</div></label>
           <label>Breitengrad<input name="lat" value="${o.lat ?? ''}" required inputmode="decimal" ${ro}></label>

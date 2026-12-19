@@ -17,7 +17,7 @@ export function accountView(root, me) {
           <dt>Name</dt><dd>${me.displayName}</dd>
           <dt>Benutzername</dt><dd>${me.username}</dd>
           <dt>Rolle</dt><dd>${ROLES[me.role]}</dd>
-          <dt>Firma</dt><dd>${me.subcontractorName || me.companyName}</dd>
+          <dt>${me.role === 'customer' ? 'Kunde' : 'Firma'}</dt><dd>${me.customerName || me.subcontractorName || me.companyName}</dd>
           ${me.personnelNo ? html`<dt>Personalnr.</dt><dd>${me.personnelNo}</dd>` : ''}
         </dl>
       </div>

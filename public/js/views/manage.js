@@ -86,7 +86,7 @@ export async function subcontractorsView(main) {
 
 export async function usersView(main, me) {
   const sup = me.role === 'superadmin';
-  const [rows, subs] = await Promise.all([get('/users'), sup ? get('/subcontractors') : Promise.resolve([])]);
+  const [rows, subs, customers] = await Promise.all([get('/users'), sup ? get('/subcontractors') : Promise.resolve([]), sup ? get('/customers') : Promise.resolve([])]);
   const f = JSON.parse(sessionStorage.getItem('sg_ufilter') || '{}');
   main.innerHTML = String(html`
     <div class="toolbar">
@@ -98,7 +98,7 @@ export async function usersView(main, me) {
     <div class="card table-card"><div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Benutzername</th>${sup ? html`<th>Rolle</th>` : ''}<th>Firma</th><th>Status</th><th>Letzter Login</th><th></th></tr></thead>
     <tbody>${rows.map((u) => html`<tr data-row data-role="${u.role}" data-sub="${u.subcontractor_id || 'none'}" data-search="${(u.display_name + ' ' + u.username + ' ' + (u.personnel_no || '')).toLowerCase()}">
       <td><strong>${u.display_name}</strong>${u.personnel_no ? html`<br><small class="muted">${u.personnel_no}</small>` : ''}</td>
-      <td>${u.username}</td>${sup ? html`<td>${ROLES[u.role]}</td>` : ''}<td>${u.subcontractor_name || 'Hauptfirma'}</td>
+      <td>${u.username}</td>${sup ? html`<td>${ROLES[u.role]}</td>` : ''}<td>${u.role === 'customer' ? u.customer_name : u.subcontractor_name || 'Hauptfirma'}</td>
       <td>${u.active ? badge('aktiv', 'green') : badge('gesperrt', 'red')}${u.on_duty_at ? badge('im Dienst', 'blue') : ''}${u.role === 'employee' && !u.privacy_accepted_at ? badge('DS-Hinweis offen', 'gray') : ''}</td>
       <td><small>${fmtDateTime(u.last_login_at)}</small></td>
       <td class="actions"><button class="btn btn-sm" data-edit="${u.id}">Bearbeiten</button>
@@ -123,7 +123,8 @@ export async function usersView(main, me) {
       <label>Name<input name="display_name" value="${u.display_name || ''}" required></label>
       <label>Benutzername<input name="username" value="${u.username || ''}" required autocapitalize="none" autocomplete="off" pattern="[A-Za-z0-9._\\-]{3,50}"></label>
       ${sup ? html`<label>Rolle<select name="role" id="frole">${Object.entries(ROLES).map(([k, v]) => opt(k, v, u.role))}</select></label>
-        <label>Firma<select name="subcontractor_id" id="fsub">${opt('', 'Hauptfirma (eigenes Personal)', u.subcontractor_id)}${subs.map((s) => opt(s.id, s.name, u.subcontractor_id))}</select></label>` : ''}
+        <label id="lsub">Firma<select name="subcontractor_id" id="fsub">${opt('', 'Hauptfirma (eigenes Personal)', u.subcontractor_id)}${subs.map((s) => opt(s.id, s.name, u.subcontractor_id))}</select></label>
+        <label id="lcust" hidden>Kunde<select name="customer_id" id="fcust">${opt('', '– bitte wählen –', u.customer_id)}${customers.map((c) => opt(c.id, c.name, u.customer_id))}</select></label>` : ''}
       <label>Personalnummer<input name="personnel_no" value="${u.personnel_no || ''}"></label>
       <label>Telefon<input name="phone" value="${u.phone || ''}"></label>
       ${!u.id ? html`<label>Startpasswort (mind. 8 Zeichen)<input name="password" required minlength="8" autocomplete="new-password"></label>
@@ -136,7 +137,14 @@ export async function usersView(main, me) {
     const fr = m.el.querySelector('#frole');
     const fs = m.el.querySelector('#fsub');
     if (fr) {
-      const sync = () => { fs.disabled = fr.value === 'superadmin'; if (fr.value === 'superadmin') fs.value = ''; };
+      const sync = () => {
+        const cust = fr.value === 'customer';
+        fs.disabled = fr.value === 'superadmin' || cust;
+        if (fs.disabled) fs.value = '';
+        m.el.querySelector('#lsub').hidden = cust;
+        m.el.querySelector('#lcust').hidden = !cust;
+        m.el.querySelector('#fcust').disabled = !cust;
+      };
       fr.onchange = sync;
       sync();
     }
@@ -169,6 +177,8 @@ export async function settingsView(main, me) {
       <label>Hinweis „Check-out fehlt“ nach … Stunden<input type="number" name="max_shift_hours" min="1" max="72" value="${s.max_shift_hours}" required></label>
       <label>Toleranz für Kontrollgänge (Minuten)<input type="number" name="control_grace_minutes" min="0" max="120" value="${s.control_grace_minutes}" required></label>
       <label>Löschfrist für Protokolldaten (Tage)<input type="number" name="retention_days" min="1" max="3650" value="${s.retention_days}" required></label>
+      <label>Notfallnummer Einsatzleitung (für SOS-Knopf)<input name="emergency_phone" value="${s.emergency_phone || ''}" placeholder="z. B. 0171 1234567"></label>
+      <label>„Nicht angetreten“ melden nach … Minuten<input type="number" name="noshow_minutes" min="1" max="240" value="${s.noshow_minutes}" required></label>
       <p class="span2 muted small">Dienste, Scans (inkl. GPS) und Warnungen werden nach Ablauf der Löschfrist automatisch gelöscht (stündliche Prüfung). Laufende Dienste bleiben erhalten. Das Audit-Log wird mindestens 2 Jahre aufbewahrt (AUDIT_RETENTION_DAYS).</p>
       <label class="span2">Hinweistext zur Standorterfassung (wird Mitarbeitern beim ersten Login angezeigt, Platzhalter {LOESCHFRIST})
         <textarea name="privacy_text" rows="14">${s.privacy_text}</textarea></label>
@@ -197,8 +207,10 @@ const ACTIONS = {
   privacy_accept: 'Datenschutzhinweis bestätigt', user_lock: 'Konto gesperrt', user_unlock: 'Konto entsperrt', qr_regenerate: 'QR neu erzeugt', qr_lock: 'QR gesperrt',
   qr_unlock: 'QR entsperrt', qr_export: 'QR-PDF exportiert', shift_correct: 'Dienst korrigiert', alert_ack: 'Warnung quittiert', alert_ack_all: 'Alle Warnungen quittiert',
   settings_update: 'Einstellungen geändert', export: 'Export', demo_seed: 'Demo-Daten angelegt',
+  plan_create: 'Schicht geplant', plan_update: 'Schicht geändert', plan_delete: 'Schicht gelöscht', plan_generate: 'Schichten erzeugt',
+  report_send: 'Bericht versendet', month_confirm: 'Monat bestätigt (Kunde)',
 };
-const ENTITIES = { user: 'Benutzer', object: 'Objekt', branch: 'Filiale', subcontractor: 'Subunternehmer', checkpoint: 'Kontrollpunkt', shift: 'Dienst', alert: 'Warnung', company: 'Einstellungen', shifts: 'Dienste', scans: 'Scans', hours: 'Stunden', system: 'System' };
+const ENTITIES = { customer: 'Kunde', order: 'Auftrag', planned_shift: 'Dienstplan', user: 'Benutzer', object: 'Objekt', branch: 'Filiale', subcontractor: 'Subunternehmer', checkpoint: 'Kontrollpunkt', shift: 'Dienst', alert: 'Warnung', company: 'Einstellungen', shifts: 'Dienste', scans: 'Scans', hours: 'Stunden', system: 'System' };
 
 export async function auditView(main) {
   let offset = 0;

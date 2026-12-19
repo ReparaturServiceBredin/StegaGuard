@@ -54,6 +54,9 @@ export async function start() {
   if (me.role === 'employee') {
     const { mountEmployee } = await import('./views/employee.js');
     mountEmployee(app, me);
+  } else if (me.role === 'customer') {
+    const { mountPortal } = await import('./views/portal.js');
+    mountPortal(app, me);
   } else {
     const { mountAdmin } = await import('./views/admin.js');
     mountAdmin(app, me);

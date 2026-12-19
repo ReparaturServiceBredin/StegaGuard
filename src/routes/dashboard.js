@@ -66,7 +66,11 @@ router.get('/dashboard/live', ADMIN, async (req, res) => {
             (SELECT count(*) FROM shifts a WHERE a.started_at >= date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1 AND ${aScope}) AS shifts_today`,
     p3
   );
-  res.json({ serverTime: now, shifts, objects, stats: { ...stats, on_duty: shifts.length } });
+  // Unbesetzte Schichten der nächsten 48 Stunden (aus dem Dienstplan)
+  const openPlanned = await db.one(
+    `SELECT count(*)::int AS n FROM planned_shifts p JOIN objects o ON o.id = p.object_id
+      WHERE p.user_id IS NULL AND p.ends_at > now() AND p.starts_at < now() + interval '48 hours' AND ${objScope}`, p2);
+  res.json({ serverTime: now, shifts, objects, stats: { ...stats, on_duty: shifts.length, open_planned: openPlanned.n } });
 });
 
 /* ---------------- Warnungen ---------------- */

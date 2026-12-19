@@ -4,7 +4,7 @@ import { html, raw, on, toast, fmtTime, fmtDateTime, fmtDuration, fmtMinutes, AL
 import { createMap, dotIcon } from '../map.js';
 import { openShift } from './protocol.js';
 
-const ALERT_KIND = { outside_radius: 'red', blocked_scan: 'red', missed_control: 'orange', missing_checkout: 'purple' };
+const ALERT_KIND = { outside_radius: 'red', blocked_scan: 'red', missed_control: 'orange', missing_checkout: 'purple', no_show: 'orange', sos: 'red', incident: 'red' };
 
 function shiftStatus(s) {
   if (s.overdue_checkout) return { color: '#8e44ad', label: 'Check-out überfällig', kind: 'purple' };
@@ -55,7 +55,7 @@ export async function dashboardView(main, me) {
       <a class="stat" href="#/dashboard"><span>Im Dienst</span><strong>${data.stats.on_duty}</strong></a>
       <a class="stat ${data.stats.open_alerts > 0 ? 'stat-alert' : ''}" href="#/alerts"><span>Offene Warnungen</span><strong>${data.stats.open_alerts}</strong></a>
       <a class="stat" href="#/protocol"><span>Dienste heute</span><strong>${data.stats.shifts_today}</strong></a>
-      <a class="stat" href="#/objects"><span>Objekte</span><strong>${data.objects.length}</strong></a>`);
+      <a class="stat ${data.stats.open_planned > 0 ? 'stat-warn' : ''}" href="#/plan"><span>Offene Schichten (48 h)</span><strong>${data.stats.open_planned}</strong></a>`);
     renderDuty();
     main.querySelector('#updated').textContent = `aktualisiert ${fmtTime(new Date())}`;
     main.querySelector('#alerts').innerHTML = String(alertList(alerts, true));

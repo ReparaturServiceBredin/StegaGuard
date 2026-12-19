@@ -1,10 +1,12 @@
 /* StegaGuard Service Worker: App-Shell-Cache + Benachrichtigungen.
    API-Aufrufe werden nie gecacht (Scans brauchen immer eine Online-Verbindung). */
-const VERSION = 'sg-v2';
+const VERSION = 'sg-v3';
 const SHELL = [
   '/', '/css/app.css', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/map.js',
   '/js/views/login.js', '/js/views/employee.js', '/js/views/admin.js', '/js/views/dashboard.js',
-  '/js/views/protocol.js', '/js/views/manage.js', '/js/views/objects.js',
+  '/js/views/protocol.js', '/js/views/manage.js', '/js/views/objects.js', '/js/views/shared.js',
+  '/js/views/employee-extra.js', '/js/views/signature.js', '/js/views/plan.js', '/js/views/customers.js',
+  '/js/views/logbook.js', '/js/views/portal.js',
   '/icons/icon.svg', '/icons/icon-192.png', '/manifest.webmanifest',
   '/vendor/leaflet/leaflet.css', '/vendor/leaflet/leaflet.js', '/vendor/html5-qrcode/html5-qrcode.min.js',
 ];

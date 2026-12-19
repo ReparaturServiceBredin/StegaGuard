@@ -286,3 +286,110 @@ details.correct summary { cursor: pointer; } details.correct form { margin-top: 
 .emp-banner:empty { display: none; }
 .emp-banner .notice { margin: 0; }
 @media print { .demo-info { display: none !important; } }
+
+/* ===================== Stufe 1: Dienstplan, Wachbuch, Unterschrift, Portal, Notruf ===================== */
+.stat-warn { border-left-color: var(--orange); } .stat-warn strong { color: var(--orange); }
+.big-btn.logbook { background: linear-gradient(135deg, #5b6b82, #3f4d62); text-decoration: none; font-size: 1.15rem; padding: 18px; }
+a.big-btn { text-decoration: none; }
+
+/* SOS-Knopf in der Mitarbeiter-Kopfzeile */
+.sos-btn { background: #e53935; color: #fff; font-weight: 900; letter-spacing: .5px; text-decoration: none; border-radius: 999px; padding: 8px 14px; margin-left: 10px; box-shadow: 0 0 0 3px rgba(229,57,53,.35); }
+.emp-head .emp-user { flex: 1; }
+.sos-view { text-align: center; }
+.sos-view h2 { color: var(--red); font-size: 1.6rem; }
+.sos-calls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+.big-btn.sos-call { background: linear-gradient(135deg, #2d3e50, #1b2836); font-size: 1.3rem; padding: 18px; margin-bottom: 10px; }
+.big-btn.sos-alarm { background: linear-gradient(135deg, #ff3b30, #c62828); min-height: 150px; flex-direction: column; font-size: 1.4rem; margin-top: 10px; }
+.big-btn.sos-alarm .big-ico { font-size: 2.4rem; }
+
+/* Leitstelle: Notruf-Overlay */
+.sos-overlay { position: fixed; inset: 0; z-index: 2000; background: rgba(150, 10, 10, .78); display: flex; align-items: center; justify-content: center; padding: 16px; animation: sosflash 1s ease-in-out infinite alternate; }
+@keyframes sosflash { from { background: rgba(150,10,10,.70); } to { background: rgba(210,20,20,.86); } }
+.sos-box { background: #fff; border-radius: 16px; padding: 20px; max-width: 640px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+.sos-box h2 { color: var(--red); font-size: 1.8rem; text-align: center; }
+.sos-item { border: 2px solid var(--red-bg); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.sos-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* Mitarbeiter-Startseite */
+.next-card { display: flex; flex-direction: column; gap: 2px; border-left: 4px solid var(--blue); }
+.next-card strong { font-size: 1.1rem; }
+.link-card { display: block; text-decoration: none; color: inherit; }
+.handover-card { border-left: 4px solid var(--orange); }
+.handover-card ul { list-style: none; padding: 0; margin: 8px 0 0; }
+.handover-card li { padding: 6px 0; border-top: 1px solid var(--line); }
+.handover-card li small { display: block; color: var(--muted); }
+.instr-card summary { cursor: pointer; }
+.instr-card p { margin: 10px 0 0; }
+.day-head { margin: 14px 0 8px; font-size: .95rem; color: var(--muted); }
+.shift-list li.past { opacity: .6; }
+.shift-list .note { display: block; color: var(--navy-3); }
+
+/* Wachbuch */
+.form-stack label { margin-bottom: 12px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.seg label { margin: 0; }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.seg span { display: block; text-align: center; padding: 10px 6px; border: 1px solid #cfd6e0; border-radius: 9px; cursor: pointer; font-weight: 700; }
+.seg input:checked + span { background: var(--navy); color: #fff; border-color: var(--navy); }
+.seg .seg-important input:checked + span { background: var(--orange); border-color: var(--orange); }
+.seg .seg-critical input:checked + span { background: var(--red); border-color: var(--red); }
+.seg input:focus-visible + span { outline: 2px solid var(--gold); }
+.photo-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.photo-row .ph { position: relative; }
+.photo-row img { width: 74px; height: 74px; object-fit: cover; border-radius: 8px; display: block; }
+.photo-row button { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--red); color: #fff; cursor: pointer; font-size: .75rem; }
+.inc-list { list-style: none; padding: 0; margin: 0; }
+.inc-list li { border-left: 4px solid #cfd6e0; background: #fff; padding: 10px 12px; margin-bottom: 8px; border-radius: 8px; box-shadow: var(--shadow); }
+.inc-list.wide li { box-shadow: none; border-bottom: 1px solid var(--line); border-radius: 0; margin: 0; }
+.inc-list li.sev-important { border-left-color: var(--orange); }
+.inc-list li.sev-critical { border-left-color: var(--red); background: #fff8f8; }
+.inc-list p { margin: 6px 0 0; white-space: pre-wrap; }
+.inc-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; display: block; border: 1px solid var(--line); }
+
+/* Unterschrift */
+.sig-wrap { position: relative; margin-bottom: 12px; }
+.sig-wrap canvas { width: 100%; display: block; background: #fff; border: 2px dashed #b7c1cf; border-radius: 12px; touch-action: none; }
+.sig-wrap .btn { position: absolute; top: 8px; right: 8px; }
+.report-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+.sigs { display: flex; gap: 14px; flex-wrap: wrap; }
+.sigs figure { margin: 0; }
+.sig-svg { width: 240px; height: 88px; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+.sigs figcaption { font-size: .82rem; color: var(--muted); margin-top: 4px; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Dienstplan */
+.plan-legend { margin-bottom: 10px; min-height: 22px; }
+.plan-grid { table-layout: fixed; min-width: 980px; }
+.plan-grid th, .plan-grid td { vertical-align: top; padding: 6px; border-right: 1px solid var(--line); }
+.plan-grid thead th { text-align: center; }
+.plan-grid th.obj-name { width: 180px; text-align: left; font-size: .86rem; text-transform: none; letter-spacing: 0; white-space: normal; color: var(--text); }
+.plan-grid th.obj-name small { display: block; color: var(--muted); font-weight: 400; }
+.plan-grid .today { background: #fffbea; }
+.chip { display: block; width: 100%; text-align: left; border: 1px solid var(--line); border-left: 4px solid var(--blue); background: #fff; border-radius: 8px; padding: 5px 7px; margin-bottom: 5px; font: inherit; font-size: .78rem; cursor: pointer; line-height: 1.25; }
+.chip:hover { box-shadow: var(--shadow); }
+.chip b, .chip span, .chip small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip small { color: var(--muted); }
+.chip em { color: var(--orange); font-style: normal; font-weight: 700; }
+.chip.st-green { border-left-color: var(--green); background: var(--green-bg); }
+.chip.st-gray { border-left-color: #9aa4b2; }
+.chip.st-orange { border-left-color: var(--orange); background: var(--orange-bg); }
+.chip.st-red { border-left-color: var(--red); background: var(--red-bg); }
+.chip-add { width: 100%; border: 1px dashed #c7ced8; background: transparent; border-radius: 8px; color: var(--muted); cursor: pointer; padding: 2px; }
+.chip-add:hover { background: #f5f7fa; color: var(--navy); }
+.weekdays { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.weekdays label { margin: 0 0 6px; }
+tr.muted td { color: var(--muted); }
+
+/* Kundenportal */
+.portal-shell { min-height: 100vh; }
+.portal-head { background: var(--navy); color: #fff; display: flex; align-items: center; gap: 16px; padding: calc(10px + var(--safe-t)) 18px 10px; flex-wrap: wrap; position: sticky; top: 0; z-index: 50; }
+.portal-head .brand { display: flex; align-items: center; gap: 10px; }
+.portal-head .brand span { font-weight: 800; display: block; }
+.portal-head .brand small { opacity: .75; display: block; }
+.portal-head nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
+.portal-head nav a { color: #dce6f2; text-decoration: none; padding: 8px 12px; border-radius: 8px; font-weight: 600; }
+.portal-head nav a.active, .portal-head nav a:hover { background: rgba(255,255,255,.12); color: #fff; }
+.portal-shell .content { max-width: 1200px; margin: 0 auto; padding: 18px; }
+ul.plain.compact li { padding: 4px 0; }

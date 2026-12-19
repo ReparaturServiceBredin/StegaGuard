@@ -179,6 +179,10 @@ docker compose logs -f app
 
 ---
 
+## E-Mail-Versand der Leistungsnachweise (optional)
+
+In der `.env` die SMTP-Daten eines Postfachs eintragen (z. B. bei IONOS `SMTP_HOST=smtp.ionos.de`, `SMTP_PORT=587`, Benutzer = E-Mail-Adresse) und neu starten. Ohne SMTP werden keine Mails verschickt; die Berichte sind trotzdem im Kundenportal und in der Verwaltung als PDF abrufbar. Die Empfängeradresse wird je Kunde unter **Kunden & Aufträge** gepflegt.
+
 ## Update
 
 ```bash
@@ -189,7 +193,7 @@ cd /opt/stegaguard && ./scripts/backup.sh
 git pull && docker compose up -d --build
 ```
 
-Datenbank-Migrationen laufen beim Start automatisch.
+Datenbank-Migrationen laufen beim Start automatisch. Läuft die Demo, danach als `admin` unter **Einstellungen → Demo-Daten zurücksetzen** klicken, damit auch Beispieldaten für neue Funktionen angelegt werden.
 
 ## Backup der Datenbank
 
@@ -216,7 +220,9 @@ Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich reg
 ## Demo-Modus
 
 - Demo-Daten: 1 Hauptfirma, 2 Filialen (Heilbronn, Neckarsulm), 4 Objekte mit echten Koordinaten in der Region Heilbronn, 2 Subunternehmer, 8 Mitarbeiter, Protokolle der letzten 14 Tage inkl. Warnungen sowie 4 aktuell laufende Dienste.
-- Zugänge (Passwort jeweils `Demo2026!`): `admin` (Superadmin), `nordwacht` und `neckarsec` (Subunternehmer-Admins), `m.schneider`, `a.fischer`, `t.becker`, `s.hoffmann` (Hauptfirma), `k.yilmaz`, `j.koch`, `l.wagner`, `d.richter` (Subunternehmer).
+- Dazu: 4 Kunden mit Aufträgen (Schichtmuster), Dienstplan der letzten 14 und nächsten 7 Tage (inkl. einer offenen Schicht, einem Nichtantritt und einer Verspätung), Wachbuch-Einträge mit Übergaben, unterschriebene Leistungsnachweise und ein quittierter Notruf.
+- Zugänge (Passwort jeweils `Demo2026!`): `admin` (Superadmin), `nordwacht` und `neckarsec` (Subunternehmer-Admins), `m.schneider`, `a.fischer`, `t.becker`, `s.hoffmann` (Hauptfirma), `k.yilmaz`, `j.koch`, `l.wagner`, `d.richter` (Subunternehmer), `kunde.mueller` (Kundenportal Müller Logistik).
+- `m.schneider` hat einen Bürodienst von gestern, bei dem die **Kundenunterschrift** noch fehlt: auf der Startseite antippen und am Handy unterschreiben (funktioniert auch ohne HTTPS).
 - **QR-Druckansicht** (Menü): Test-QR-Codes am Bildschirm zeigen und mit dem Handy (als Mitarbeiter angemeldet) scannen. Wer nicht in Heilbronn ist, sieht dabei die Markierung „Außerhalb des Radius“, also genau das Verhalten aus dem Echtbetrieb.
 - **Einstellungen → Demo-Daten zurücksetzen** stellt den Auslieferungszustand wieder her.
 
@@ -232,6 +238,12 @@ Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich reg
 | Kontrollgänge | Intervall je Objekt, Countdown + Browser-Benachrichtigung, verpasste Intervalle werden automatisch als Warnung erzeugt |
 | Dashboard | Live-Liste + Karte, Warnungen, Protokoll mit Filtern, Stundenauswertung, CSV-/PDF-Export |
 | Datenschutz | GPS nur beim Scan, Hinweistext mit gespeicherter Bestätigung, einstellbare Löschfrist (automatisch), Audit-Log |
+| Kunden & Aufträge | Kunde je Objekt, Auftrag mit Schichtzeiten, Wochentagen, Personalstärke, Stundensatz, Leistungsumfang und Dienstanweisung |
+| Dienstplan | Wochenraster je Objekt, Schichten aus Aufträgen erzeugen, besetzen (Sub-Admins mit eigenem Personal), Prüfung auf Überschneidung, 11 Std. Ruhezeit und > 10 Std.; Soll/Ist-Abgleich (Verspätung, früher Feierabend, Nichtantritt, unbesetzt) mit automatischer Warnung |
+| Wachbuch | Einträge mit Kategorie, Dringlichkeit und Fotos; „Kritisch“ alarmiert die Leitstelle; Übergabe-Hinweise erscheinen der nächsten Schicht |
+| Leistungsnachweis | PDF je Dienst (Soll/Ist, Kontrollgänge, Wachbuch, Fotos, Unterschrift); optional Kundenunterschrift am Handy; automatischer Versand per E-Mail (SMTP) |
+| Kundenportal | Kunde sieht Live-Einsatz, Plan, Berichte, Wachbuch, Monatsübersicht (PDF) und bestätigt den Monat digital |
+| Notruf | SOS-Knopf in der App: Anruf 112/110/Einsatzleitung, Alarm mit Standort an die Leitstelle (rotes Vollbild-Banner mit Ton, Quittierung wird dem Mitarbeiter angezeigt) |
 
 **Hinweis zu Erinnerungen:** Kontrollgang-Erinnerungen werden von der geöffneten App ausgelöst. Läuft der Browser im Hintergrund oder ist der Bildschirm aus, können Handys sie verzögern. Echte Push-Nachrichten (Web Push) wären eine mögliche Erweiterung.
 

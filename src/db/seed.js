@@ -43,6 +43,9 @@ async function resetAll(t) {
 }
 
 async function seed({ log = console.log, now = new Date() } = {}) {
+  // Tageszeiten der Demo (z. B. Schichtbeginn 18 Uhr) beziehen sich auf die Anzeige-Zeitzone,
+  // auch wenn der Server in UTC läuft. Anzeige und Formatierung nutzen ohnehin feste Zeitzonen.
+  process.env.TZ = config.timezone;
   const rand = rng(20261219);
   const pick = (arr) => arr[Math.floor(rand() * arr.length)];
   const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
@@ -310,10 +313,11 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     const today0 = startOfDay(now);
     // Tagesplan: [Objekt, Startstunde, Dauer h, Mitarbeiter-Rotation]
     const plan = [
-      { o: objects.lager, h: 18, dur: 12, staff: [U.yilmaz, U.koch, U.yilmaz, U.schneider] },
-      { o: objects.buero, h: 17, dur: 6, staff: [U.fischer, U.hoffmann] },
+      // Feste Teams je Objekt, damit niemand doppelt eingeplant ist (Ruhezeit >= 11 Std.)
+      { o: objects.lager, h: 18, dur: 12, staff: [U.yilmaz, U.koch] },
+      { o: objects.buero, h: 17, dur: 6, staff: [U.fischer, U.schneider] },
       { o: objects.logistik, h: 20, dur: 10, staff: [U.wagner, U.richter] },
-      { o: objects.baustelle, h: 19, dur: 10, staff: [U.becker, U.schneider], weekendDay: true },
+      { o: objects.baustelle, h: 19, dur: 10, staff: [U.becker, U.hoffmann], weekendDay: true },
     ];
     let count = 0;
     let correctedDone = false;
@@ -365,7 +369,8 @@ async function seed({ log = console.log, now = new Date() } = {}) {
           continue;
         }
         const sid = await addShift(userId, p.o, new Date(start.getTime() + late), end, { outsideIn: rand() < 0.06, plannedId });
-        await finishShift(sid, p.o.key, userId, end);
+        // Letzter Bürodienst: Kundenunterschrift steht noch aus (zeigt den Abschluss-Ablauf in der App)
+        if (!(day === 1 && p.o.key === 'buero')) await finishShift(sid, p.o.key, userId, end);
         // Wachbuch-Einträge
         const mid = new Date(start.getTime() + (1 + rand() * (dur - 2)) * HOUR);
         if (day === 9 && p.o.key === 'baustelle') await addIncident(sid, userId, p.o, mid, INCIDENTS[3]);
@@ -401,8 +406,8 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     const fromD = new Date(now.getTime() + 24 * HOUR).toISOString().slice(0, 10);
     const toD = new Date(now.getTime() + 7 * 24 * HOUR).toISOString().slice(0, 10);
     for (const id of Object.values(orders)) await generateForOrder(t, id, fromD, toD);
-    const rot = { [objects.lager.id]: [U.yilmaz, U.koch, U.schneider], [objects.buero.id]: [U.fischer, U.hoffmann],
-      [objects.logistik.id]: [U.wagner, U.richter], [objects.baustelle.id]: [U.becker, U.schneider] };
+    const rot = { [objects.lager.id]: [U.yilmaz, U.koch], [objects.buero.id]: [U.fischer, U.schneider],
+      [objects.logistik.id]: [U.wagner, U.richter], [objects.baustelle.id]: [U.becker, U.hoffmann] };
     const fut = (await t.query(`SELECT id, object_id, starts_at, ends_at FROM planned_shifts
       WHERE starts_at > $1 AND user_id IS NULL ORDER BY starts_at, object_id`, [now])).rows;
     // Belegung inkl. laufender Dienste, damit Ruhezeiten (11 Std.) eingehalten werden

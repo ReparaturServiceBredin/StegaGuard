@@ -9,6 +9,7 @@ const { parseToken } = require('../services/qr');
 const { distanceMeters } = require('../services/geo');
 const { objectScope } = require('../services/scope');
 const { fmtTime, fmtDateTime } = require('../services/format');
+const report = require('../services/report');
 
 const router = express.Router();
 const EMP = requireRole('employee');
@@ -48,8 +49,25 @@ router.get('/my/status', EMP, async (req, res) => {
       controlCount: controls.n,
       lastScan: last,
     };
+    // Dienstanweisung (Auftrag + Objekthinweise) und Übergabe der Vorschicht
+    const order = await report.orderForShift(db, s);
+    const obj = await db.one('SELECT notes FROM objects WHERE id = $1', [s.object_id]);
+    shift.instructions = [order && order.instructions, obj && obj.notes].filter(Boolean).join('\n\n') || null;
+    shift.orderTitle = order ? order.title : null;
+    shift.requireSignature = !!(order && order.require_signature);
+    shift.handover = await db.many(
+      `SELECT i.category, i.severity, i.text, i.created_at, u.display_name FROM incidents i LEFT JOIN users u ON u.id = i.user_id
+        WHERE i.object_id = $1 AND i.shift_id <> $2 AND i.created_at > now() - interval '36 hours'
+          AND (i.category = 'Übergabe' OR i.severity <> 'info')
+        ORDER BY i.created_at DESC LIMIT 5`, [s.object_id, s.id]);
+    shift.incidentCount = (await db.one('SELECT count(*)::int AS n FROM incidents WHERE shift_id = $1', [s.id])).n;
   }
-  res.json({ serverTime: now, shift });
+  const next = await db.one(
+    `SELECT p.id, p.starts_at, p.ends_at, o.name AS object_name, o.address AS object_address FROM planned_shifts p JOIN objects o ON o.id = p.object_id
+      WHERE p.user_id = $1 AND p.ends_at > now() AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.planned_shift_id = p.id)
+      ORDER BY p.starts_at LIMIT 1`, [req.user.id]);
+  const c = await db.one('SELECT emergency_phone FROM company WHERE id = 1');
+  res.json({ serverTime: now, shift, nextPlanned: next, emergencyPhone: c.emergency_phone });
 });
 
 router.get('/my/shifts', EMP, async (req, res) => {
@@ -159,6 +177,21 @@ router.post('/scan', EMP, async (req, res) => {
         [req.user.id, obj.id, req.user.subcontractor_id, now, obj.control_interval_min]
       )).rows[0];
       shiftId = sh.id;
+      // Mit geplanter Schicht verknüpfen: eigene Schicht im Zeitfenster, sonst eine offene (unbesetzte) übernehmen
+      const planned = (await t.query(
+        `SELECT p.id, p.user_id FROM planned_shifts p
+          WHERE p.object_id = $1 AND (p.user_id = $2 OR p.user_id IS NULL)
+            AND $3::timestamptz BETWEEN p.starts_at - interval '2 hours' AND p.ends_at
+            AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.planned_shift_id = p.id)
+          ORDER BY (p.user_id IS NULL), abs(EXTRACT(EPOCH FROM (p.starts_at - $3::timestamptz))) LIMIT 1 FOR UPDATE OF p`,
+        [obj.id, req.user.id, now])).rows[0];
+      if (planned) {
+        if (!planned.user_id) await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [planned.id, req.user.id]);
+        await t.query('UPDATE shifts SET planned_shift_id = $2 WHERE id = $1', [shiftId, planned.id]);
+        // Eine evtl. schon gemeldete No-Show-Warnung erledigt sich durch den (verspäteten) Dienstantritt
+        await t.query(`UPDATE alerts SET message = message || $2 WHERE planned_shift_id = $1 AND type = 'no_show' AND acknowledged_at IS NULL`,
+          [planned.id, ` – verspätet angetreten um ${fmtTime(now)} Uhr`]);
+      }
     } else if (action === 'check_out') {
       await t.query('UPDATE shifts SET ended_at = $2, next_control_due_at = NULL WHERE id = $1', [shiftId, now]);
     } else if (open.control_interval_min) {
@@ -176,10 +209,14 @@ router.post('/scan', EMP, async (req, res) => {
       );
     }
     let hours = null;
-    if (action === 'check_out') hours = (new Date(now) - new Date(open.started_at)) / 3600000;
+    let signoff = null;
+    if (action === 'check_out') {
+      hours = (new Date(now) - new Date(open.started_at)) / 3600000;
+      signoff = await report.afterCheckout(t, open);
+    }
     return {
-      ok: true, action, time: now, timeText: fmtDateTime(now), objectName: obj.name, checkpointName: obj.checkpoint_name,
-      inside, distance, radius: obj.radius_m, accuracy, hours,
+      ok: true, action, shiftId, time: now, timeText: fmtDateTime(now), objectName: obj.name, checkpointName: obj.checkpoint_name,
+      inside, distance, radius: obj.radius_m, accuracy, hours, signoff,
     };
   }).catch((e) => {
     if (e.code === '23505') throw conflict('Sie sind bereits im Dienst (Doppel-Check-in verhindert).', { code: 'already_on_duty' });
@@ -189,6 +226,7 @@ router.post('/scan', EMP, async (req, res) => {
   if (result.blocked) {
     throw new HttpError(403, `Scan abgelehnt: Sie befinden sich ${result.distance} m vom Objekt „${result.objectName}“ entfernt (erlaubt sind ${result.radius} m). Bitte direkt am Objekt scannen.`, { code: 'outside_blocked', distance: result.distance, radius: result.radius });
   }
+  if (result.signoff && result.signoff.sendNow) report.queueReport(result.shiftId);
   res.json(result);
 });
 

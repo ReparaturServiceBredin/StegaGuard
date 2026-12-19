@@ -36,8 +36,9 @@ const UAS = [
 ];
 
 async function resetAll(t) {
-  await t.query(`TRUNCATE audit_log, shift_corrections, alerts, scans, shifts, users,
-    subcontractor_objects, subcontractor_branches, subcontractors, checkpoints, objects, branches, company
+  await t.query(`TRUNCATE audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
+    alerts, scans, shifts, planned_shifts, orders, users,
+    subcontractor_objects, subcontractor_branches, subcontractors, checkpoints, objects, customers, branches, company
     RESTART IDENTITY CASCADE`);
 }
 
@@ -51,14 +52,27 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     const ins = async (sql, params) => (await t.query(sql, params)).rows[0];
 
     await t.query(
-      `INSERT INTO company(id, name, address, retention_days, geofence_mode, max_shift_hours, control_grace_minutes, privacy_text)
-       VALUES (1, $1, 'Musterstraße 1, 74072 Heilbronn', 90, 'flag', 12, 10, $2)`,
+      `INSERT INTO company(id, name, address, retention_days, geofence_mode, max_shift_hours, control_grace_minutes, privacy_text, emergency_phone, noshow_minutes)
+       VALUES (1, $1, 'Musterstraße 1, 74072 Heilbronn', 90, 'flag', 12, 10, $2, '07131 999999', 15)`,
       [config.companyName + ' (Demo)', PRIVACY_TEXT]
     );
 
     // ---- Filialen ----
     const brHN = await ins(`INSERT INTO branches(name, address, phone) VALUES ('Filiale Heilbronn', 'Lise-Meitner-Straße 12, 74074 Heilbronn', '07131 000000') RETURNING id`);
     const brNSU = await ins(`INSERT INTO branches(name, address, phone) VALUES ('Filiale Neckarsulm', 'Binswanger Straße 8, 74172 Neckarsulm', '07132 000000') RETURNING id`);
+
+    // ---- Kunden ----
+    const custDefs = {
+      lager: ['Müller Logistik GmbH', 'Herr Thomas Müller', 'disposition@mueller-logistik.example', '07131 555100', 'Wannenäckerstraße 50, 74078 Heilbronn'],
+      buero: ['Neckarbogen Immobilien KG', 'Frau Claudia Brandt', 'verwaltung@neckarbogen-immo.example', '07131 555200', 'Bleichinselstraße 3, 74076 Heilbronn'],
+      logistik: ['LogiPark Neckarsulm GmbH', 'Herr Stefan Weber', 'standort@logipark.example', '07132 555300', 'Felix-Wankel-Straße 4, 74172 Neckarsulm'],
+      baustelle: ['Bau AG Unterland', 'Herr Jürgen Maier', 'bauleitung@bau-unterland.example', '07136 555400', 'Industriestraße 20, 74177 Bad Friedrichshall'],
+    };
+    const customers = {};
+    for (const [key, c] of Object.entries(custDefs)) {
+      customers[key] = { id: (await ins(`INSERT INTO customers(name, contact_name, email, phone, address, report_email)
+        VALUES ($1,$2,$3,$4,$5,$3) RETURNING id`, c)).id, email: c[2], name: c[0], contact: c[1] };
+    }
 
     // ---- Objekte (Koordinaten Region Heilbronn) ----
     const objDefs = [
@@ -74,9 +88,9 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     const objects = {};
     for (const o of objDefs) {
       const row = await ins(
-        `INSERT INTO objects(branch_id, name, address, lat, lng, radius_m, control_interval_min, notes, qr_token)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [o.branch, o.name, o.address, o.lat, o.lng, o.radius, o.interval, o.notes, createToken('o')]
+        `INSERT INTO objects(branch_id, name, address, lat, lng, radius_m, control_interval_min, notes, qr_token, customer_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [o.branch, o.name, o.address, o.lat, o.lng, o.radius, o.interval, o.notes, createToken('o'), customers[o.key].id]
       );
       const cps = [];
       for (const cp of o.checkpoints) {
@@ -84,6 +98,31 @@ async function seed({ log = console.log, now = new Date() } = {}) {
       }
       objects[o.key] = { ...o, id: row.id, cps };
     }
+
+    // ---- Aufträge (Schichtmuster entspricht dem Demo-Tagesplan unten) ----
+    const validFrom = new Date(now.getTime() - 60 * 24 * HOUR).toISOString().slice(0, 10);
+    const mkOrder = async (key, title, o) => (await ins(
+      `INSERT INTO orders(object_id, title, valid_from, scope, instructions, hourly_rate, report_mode, require_signature, weekdays, start_time, end_time)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [objects[key].id, title, validFrom, o.scope, o.instructions, o.rate, o.report || 'shift', !!o.sign, o.days || [1, 2, 3, 4, 5, 6, 7], o.from, o.to]
+    )).id;
+    const orders = {
+      lager: await mkOrder('lager', 'Nachtbewachung Lagerhalle', { from: '18:00', to: '06:00', rate: 27.5,
+        scope: 'Objektschutz 18–6 Uhr, stündliche Kontrollrunde mit Scan an allen Kontrollpunkten, Schließdienst Tor Nord.',
+        instructions: 'Bei Dienstbeginn Tor Nord und Rampe Süd auf Verschluss prüfen. Fremdfahrzeuge auf dem Hof sofort der Einsatzleitung melden. Kein Zutritt für Fremdfirmen ohne Auftrag.' }),
+      buero: await mkOrder('buero', 'Empfangs- und Schließdienst', { from: '17:00', to: '23:00', rate: 29.9, sign: true,
+        scope: 'Empfangsdienst bis Gebäudeschluss, anschließend Schließrunde inkl. Tiefgarage.',
+        instructions: 'Besucher nur nach Anmeldung einlassen. Schließrunde ab 22:30 Uhr, Tiefgarage zuletzt. Leistungsnachweis vom Hausmeister/Empfang gegenzeichnen lassen.' }),
+      logistik: await mkOrder('logistik', 'Werkschutz Nacht', { from: '20:00', to: '06:00', rate: 26.9,
+        scope: 'Werkschutz mit Torkontrolle und stündlicher Runde Hochregallager.',
+        instructions: 'LKW-Einfahrt nachts geschlossen halten. Anlieferungen nur nach Freigabe durch Schichtleitung LogiPark (Tel. siehe Aushang Pforte).' }),
+      baustelle: await mkOrder('baustelle', 'Baustellenbewachung werktags', { from: '19:00', to: '05:00', rate: 24.5, days: [1, 2, 3, 4, 5],
+        scope: 'Bewachung Baustelle, Kontrolle Bauzaun, Container und Maschinen.',
+        instructions: 'Bauzaun bei jeder Runde vollständig ablaufen. Beschädigungen fotografieren und ins Wachbuch eintragen.' }),
+      baustelleWE: await mkOrder('baustelle', 'Baustellenbewachung Wochenende (Tag)', { from: '08:00', to: '18:00', rate: 26.0, days: [6, 7],
+        scope: 'Tagbewachung am Wochenende.', instructions: 'Bauzaun bei jeder Runde vollständig ablaufen. Keine Personen auf das Gelände lassen.' }),
+    };
+    const orderFor = (key, weekend) => (key === 'baustelle' && weekend ? orders.baustelleWE : orders[key]);
 
     // ---- Subunternehmer ----
     const subNW = await ins(`INSERT INTO subcontractors(name, contact_name, email, phone, address)
@@ -95,15 +134,16 @@ async function seed({ log = console.log, now = new Date() } = {}) {
 
     // ---- Benutzer ----
     const privacyAt = new Date(now.getTime() - 30 * 24 * HOUR);
-    const mkUser = async (username, name, role, sub, pno) =>
+    const mkUser = async (username, name, role, sub, pno, customerId = null) =>
       (await ins(
-        `INSERT INTO users(username, password_hash, display_name, role, subcontractor_id, personnel_no, privacy_accepted_at, privacy_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [username, hash, name, role, sub, pno, role === 'employee' && username !== 'l.wagner' ? privacyAt : null, role === 'employee' && username !== 'l.wagner' ? 1 : null]
+        `INSERT INTO users(username, password_hash, display_name, role, subcontractor_id, personnel_no, privacy_accepted_at, privacy_version, customer_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [username, hash, name, role, sub, pno, role === 'employee' && username !== 'l.wagner' ? privacyAt : null, role === 'employee' && username !== 'l.wagner' ? 1 : null, customerId]
       )).id;
     const admin = await mkUser('admin', 'Inhaber (Demo)', 'superadmin', null, null);
     await mkUser('nordwacht', 'Peter Krüger', 'sub_admin', subNW.id, null);
     await mkUser('neckarsec', 'Sandra Lehmann', 'sub_admin', subNS.id, null);
+    await mkUser('kunde.mueller', 'Thomas Müller', 'customer', null, null, customers.lager.id);
     const U = {
       schneider: await mkUser('m.schneider', 'Markus Schneider', 'employee', null, 'HF-001'),
       fischer: await mkUser('a.fischer', 'Anna Fischer', 'employee', null, 'HF-002'),
@@ -155,11 +195,11 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     };
 
     /** Erzeugt einen vollständigen Dienst inkl. Kontrollscans. end = null -> offen. */
-    const addShift = async (userId, o, start, end, { outsideIn = false, missRate = 0.04, missAt = [], noCheckout = false } = {}) => {
+    const addShift = async (userId, o, start, end, { outsideIn = false, missRate = 0.04, missAt = [], noCheckout = false, plannedId = null } = {}) => {
       const sh = await ins(
-        `INSERT INTO shifts(user_id, object_id, subcontractor_id, started_at, ended_at, control_interval_min, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$4) RETURNING id`,
-        [userId, o.id, subOf[userId] || null, start, end, o.interval]
+        `INSERT INTO shifts(user_id, object_id, subcontractor_id, started_at, ended_at, control_interval_min, created_at, planned_shift_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$4,$7) RETURNING id`,
+        [userId, o.id, subOf[userId] || null, start, end, o.interval, plannedId]
       );
       await addScan(sh.id, userId, o, 'check_in', start, { outside: outsideIn });
       let nextDue = null;
@@ -193,6 +233,60 @@ async function seed({ log = console.log, now = new Date() } = {}) {
         await t.query('UPDATE shifts SET next_control_due_at = $2 WHERE id = $1', [sh.id, nextDue]);
       }
       return sh.id;
+    };
+
+    const addPlanned = async (key, weekend, userId, starts, ends) => (await ins(
+      `INSERT INTO planned_shifts(order_id, object_id, user_id, starts_at, ends_at, created_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [orderFor(key, weekend), objects[key].id, userId, starts, ends, new Date(starts.getTime() - 10 * 24 * HOUR)]
+    )).id;
+
+    // Unterschrift als Vektor-Striche (wie vom Unterschriftenfeld am Handy)
+    const signature = () => {
+      const w = 600; const h = 200; const strokes = [];
+      let x = 40 + rand() * 30;
+      const parts = 2 + Math.floor(rand() * 2);
+      for (let p = 0; p < parts; p++) {
+        const pts = []; const len = 30 + Math.floor(rand() * 25); const amp = 25 + rand() * 35; const freq = 0.25 + rand() * 0.2;
+        for (let i = 0; i < len; i++) {
+          x += 3 + rand() * 4;
+          pts.push([Math.round(x), Math.round(h / 2 + Math.sin(i * freq + p) * amp * (0.6 + rand() * 0.4) - (i < 4 ? 20 : 0))]);
+        }
+        strokes.push(pts); x += 20;
+      }
+      strokes.push([[60, 165], [Math.round(Math.min(x, 560)), 158]]);
+      return { w, h, strokes };
+    };
+
+    const INCIDENTS = [
+      ['Rundgang', 'info', 'Kontrollrunde ohne besondere Vorkommnisse.'],
+      ['Technik', 'important', 'Beleuchtung an der Rampe Süd defekt. Hausmeister per E-Mail informiert.'],
+      ['Sicherheit', 'important', 'Tor offen vorgefunden, verschlossen und Umfeld kontrolliert – keine Auffälligkeiten.'],
+      ['Sicherheit', 'critical', 'Zwei Personen am Bauzaun beobachtet, nach Ansprache geflüchtet. Polizei (110) verständigt, Streife vor Ort 23:40 Uhr.'],
+      ['Schaden', 'important', 'Bauzaun-Element an der Nordseite umgedrückt, provisorisch wieder aufgestellt.'],
+      ['Besucher', 'info', 'Spätanlieferung Fa. Kühne 21:15 Uhr, Freigabe durch Schichtleitung erteilt.'],
+    ];
+    const addIncident = async (shiftId, userId, o, at, [category, severity, text]) => {
+      const p = position(o, false);
+      const inc = await ins(`INSERT INTO incidents(shift_id, user_id, object_id, category, severity, text, lat, lng, accuracy_m, created_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [shiftId, userId, o.id, category, severity, text, p.lat, p.lng, p.accuracy, at]);
+      if (severity === 'critical') {
+        const ack = now.getTime() - at.getTime() > 3 * 24 * HOUR;
+        await t.query(`INSERT INTO alerts(type, shift_id, user_id, object_id, incident_id, message, created_at, lat, lng, acknowledged_at, acknowledged_by)
+          VALUES ('incident',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [shiftId, userId, o.id, inc.id, `Kritisches Ereignis im Wachbuch: ${text.slice(0, 80)}`, at, p.lat, p.lng, ack ? new Date(at.getTime() + HOUR) : null, ack ? admin : null]);
+      }
+      return inc.id;
+    };
+
+    /** Nach Dienstende: Unterschrift(en) und Berichtsversand wie im echten Ablauf. */
+    const finishShift = async (shiftId, key, userId, end) => {
+      const order = key === 'buero';
+      if (order) {
+        await t.query(`INSERT INTO shift_signatures(shift_id, signer_name, signer_role, strokes, created_by, created_at) VALUES ($1,$2,'customer',$3,$4,$5)`,
+          [shiftId, pick(['C. Brandt', 'R. Yildiz (Empfang)', 'H. Schmid (Hausmeister)']), JSON.stringify(signature()), userId, new Date(end.getTime() + 2 * MIN)]);
+      }
+      await t.query('UPDATE shifts SET report_sent_at = $2, report_sent_to = $3 WHERE id = $1',
+        [shiftId, new Date(end.getTime() + 3 * MIN), customers[key].email]);
     };
 
     const fmtTime = (d) => d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: config.timezone });
@@ -231,15 +325,31 @@ async function seed({ log = console.log, now = new Date() } = {}) {
         let h = p.h;
         let dur = p.dur;
         if (p.weekendDay && weekend) { h = 8; dur = 10; }
-        const start = new Date(d0.getTime() + h * HOUR + Math.round((rand() - 0.5) * 20) * MIN);
+        const pStart = new Date(d0.getTime() + h * HOUR);
+        const pEnd = new Date(pStart.getTime() + dur * HOUR);
+        const start = new Date(pStart.getTime() + Math.round((rand() - 0.5) * 20) * MIN);
         let end = new Date(start.getTime() + dur * HOUR + Math.round((rand() - 0.3) * 25) * MIN);
         if (end.getTime() > now.getTime() - 30 * MIN) continue;
         if (liveStart[userId] && end.getTime() > liveStart[userId] - 30 * MIN) continue;
+        // Ein Nichtantritt (No-Show): geplant, aber kein Dienst
+        if (day === 3 && p.o.key === 'buero') {
+          const pid = await addPlanned(p.o.key, weekend, userId, pStart, pEnd);
+          await t.query('UPDATE planned_shifts SET noshow_notified = TRUE WHERE id = $1', [pid]);
+          const at = new Date(pStart.getTime() + 15 * MIN);
+          await t.query(`INSERT INTO alerts(type, planned_shift_id, user_id, object_id, message, due_at, created_at, acknowledged_at, acknowledged_by)
+            VALUES ('no_show',$1,$2,$3,$4,$5,$6,$7,$8)`,
+            [pid, userId, p.o.id, `Dienst ${fmtTime(pStart)} Uhr nicht angetreten`, pStart, at, new Date(at.getTime() + 20 * MIN), admin]);
+          continue;
+        }
+        // Verspätung als Beispiel
+        let late = 0;
+        if (day === 5 && p.o.key === 'logistik') late = 35 * MIN;
+        const plannedId = await addPlanned(p.o.key, weekend, userId, pStart, pEnd);
         // Ein vergessener Check-out, nachträglich vom Admin korrigiert
         if (!correctedDone && day === 6 && p.o.key === 'buero') {
           correctedDone = true;
           const realEnd = end;
-          const sid = await addShift(userId, p.o, start, realEnd, { missRate: 0, noCheckout: true });
+          const sid = await addShift(userId, p.o, start, realEnd, { missRate: 0, noCheckout: true, plannedId });
           await t.query('UPDATE shifts SET ended_at = NULL WHERE id = $1', [sid]);
           const forgottenUntil = new Date(start.getTime() + 13 * HOUR);
           await addAlert('missing_checkout', { shiftId: sid, userId, o: p.o, at: forgottenUntil,
@@ -254,19 +364,72 @@ async function seed({ log = console.log, now = new Date() } = {}) {
           count++;
           continue;
         }
-        await addShift(userId, p.o, start, end, { outsideIn: rand() < 0.06 });
+        const sid = await addShift(userId, p.o, new Date(start.getTime() + late), end, { outsideIn: rand() < 0.06, plannedId });
+        await finishShift(sid, p.o.key, userId, end);
+        // Wachbuch-Einträge
+        const mid = new Date(start.getTime() + (1 + rand() * (dur - 2)) * HOUR);
+        if (day === 9 && p.o.key === 'baustelle') await addIncident(sid, userId, p.o, mid, INCIDENTS[3]);
+        else if (day === 4 && p.o.key === 'baustelle') await addIncident(sid, userId, p.o, mid, INCIDENTS[4]);
+        else if (day === 2 && p.o.key === 'lager') await addIncident(sid, userId, p.o, mid, INCIDENTS[2]);
+        else if (day === 1 && p.o.key === 'lager') await addIncident(sid, userId, p.o, mid, INCIDENTS[1]);
+        else if (p.o.key === 'logistik' && day % 4 === 0) await addIncident(sid, userId, p.o, mid, INCIDENTS[5]);
+        else if (rand() < 0.25) await addIncident(sid, userId, p.o, mid, INCIDENTS[0]);
+        if (rand() < 0.3 || (day === 1 && p.o.key === 'lager')) {
+          await addIncident(sid, userId, p.o, new Date(end.getTime() - 5 * MIN), ['Übergabe', 'info',
+            day === 1 && p.o.key === 'lager' ? 'Übergabe: Rampe Süd unbeleuchtet – bitte bei jeder Runde mit Taschenlampe prüfen. Schlüssel vollständig im Tresor.' : 'Übergabe: Schlüssel vollständig, keine offenen Punkte.']);
+        }
         count++;
       }
     }
 
     for (const l of live) {
-      const sid = await addShift(l.user, l.o, l.start, null, l.opts);
+      const ps = new Date(Math.round(l.start.getTime() / (15 * MIN)) * 15 * MIN);
+      const durH = { lager: 12, buero: 6, logistik: 10, baustelle: 10 }[l.o.key];
+      const pid = await addPlanned(l.o.key, false, l.user, ps, new Date(ps.getTime() + durH * HOUR));
+      const sid = await addShift(l.user, l.o, l.start, null, { ...l.opts, plannedId: pid });
+      if (l.o.key === 'lager') await addIncident(sid, l.user, l.o, new Date(l.start.getTime() + 40 * MIN), ['Rundgang', 'info', 'Erste Runde: Tor Nord verschlossen, Halle 2 ruhig.']);
       if (now - l.start > 12 * HOUR) {
         await addAlert('missing_checkout', { shiftId: sid, userId: l.user, o: l.o, at: new Date(l.start.getTime() + 12 * HOUR),
           message: 'Kein Check-out nach 12 Stunden' });
         await t.query('UPDATE shifts SET overdue_notified = TRUE WHERE id = $1', [sid]);
       }
       count++;
+    }
+
+    // ---- Dienstplan der nächsten 7 Tage (aus den Aufträgen erzeugt) ----
+    const { generateForOrder } = require('../services/plan');
+    const fromD = new Date(now.getTime() + 24 * HOUR).toISOString().slice(0, 10);
+    const toD = new Date(now.getTime() + 7 * 24 * HOUR).toISOString().slice(0, 10);
+    for (const id of Object.values(orders)) await generateForOrder(t, id, fromD, toD);
+    const rot = { [objects.lager.id]: [U.yilmaz, U.koch, U.schneider], [objects.buero.id]: [U.fischer, U.hoffmann],
+      [objects.logistik.id]: [U.wagner, U.richter], [objects.baustelle.id]: [U.becker, U.schneider] };
+    const fut = (await t.query(`SELECT id, object_id, starts_at, ends_at FROM planned_shifts
+      WHERE starts_at > $1 AND user_id IS NULL ORDER BY starts_at, object_id`, [now])).rows;
+    // Belegung inkl. laufender Dienste, damit Ruhezeiten (11 Std.) eingehalten werden
+    const taken = (await t.query('SELECT user_id, starts_at, ends_at FROM planned_shifts WHERE user_id IS NOT NULL')).rows
+      .map((r) => ({ u: r.user_id, s: +new Date(r.starts_at), e: +new Date(r.ends_at) }));
+    const free = (u, s, e) => !taken.some((x) => x.u === u && x.s < e + 11 * HOUR && x.e > s - 11 * HOUR);
+    const allStaff = Object.values(U);
+    let leftOpen = false;
+    for (const f of fut) {
+      const s = +new Date(f.starts_at); const e = +new Date(f.ends_at);
+      const dayIdx = Math.floor((s - now) / (24 * HOUR));
+      if (!leftOpen && f.object_id === objects.buero.id && dayIdx === 2) { leftOpen = true; continue; } // offene Schicht
+      const r = rot[f.object_id];
+      const order = [...r.slice(dayIdx % r.length), ...r.slice(0, dayIdx % r.length), ...allStaff];
+      const u = order.find((x) => free(x, s, e));
+      if (!u) continue;
+      taken.push({ u, s, e });
+      await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [f.id, u]);
+    }
+
+    // Quittierter Notruf als Beispiel
+    {
+      const at = new Date(now.getTime() - 5 * 24 * HOUR - 3 * HOUR);
+      const p = position(objects.logistik, false);
+      await t.query(`INSERT INTO alerts(type, user_id, object_id, message, created_at, lat, lng, accuracy_m, acknowledged_at, acknowledged_by)
+        VALUES ('sos',$1,$2,'NOTRUF ausgelöst (Probealarm laut Rückmeldung)',$3,$4,$5,$6,$7,$8)`,
+        [U.richter, objects.logistik.id, at, p.lat, p.lng, p.accuracy, new Date(at.getTime() + 2 * MIN), admin]);
     }
 
     await t.query(`INSERT INTO audit_log(user_id, username, action, entity, details) VALUES ($1, 'admin', 'demo_seed', 'system', $2)`,

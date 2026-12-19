@@ -185,7 +185,17 @@ router.get('/shifts/:id', ADMIN, async (req, res) => {
   const alerts = await db.many('SELECT * FROM alerts WHERE shift_id = $1 ORDER BY created_at', [id]);
   const corrections = await db.many(
     `SELECT c.*, u.display_name AS admin_name FROM shift_corrections c LEFT JOIN users u ON u.id = c.admin_id WHERE c.shift_id = $1 ORDER BY c.created_at`, [id]);
-  res.json({ ...s, object: o, scans, alerts, corrections });
+  const extra = await db.one(
+    `SELECT s.report_sent_at, s.report_sent_to, s.report_error, s.signature_skipped_reason,
+            p.starts_at AS planned_start, p.ends_at AS planned_end, ord.title AS order_title, cu.name AS customer_name
+       FROM shifts s JOIN objects ob ON ob.id = s.object_id LEFT JOIN customers cu ON cu.id = ob.customer_id
+       LEFT JOIN planned_shifts p ON p.id = s.planned_shift_id LEFT JOIN orders ord ON ord.id = p.order_id WHERE s.id = $1`, [id]);
+  const incidents = await db.many(
+    `SELECT i.id, i.category, i.severity, i.text, i.created_at,
+            (SELECT array_agg(ph.id ORDER BY ph.id) FROM incident_photos ph WHERE ph.incident_id = i.id) AS photo_ids
+       FROM incidents i WHERE i.shift_id = $1 ORDER BY i.created_at`, [id]);
+  const signatures = await db.many('SELECT signer_name, signer_role, strokes, created_at FROM shift_signatures WHERE shift_id = $1 ORDER BY signer_role', [id]);
+  res.json({ ...s, ...extra, object: o, scans, alerts, corrections, incidents, signatures });
 });
 
 /** Nachträgliche Korrektur (z. B. vergessener Check-out). Wird protokolliert. */

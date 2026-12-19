@@ -38,6 +38,15 @@ module.exports = {
   companyName: env.COMPANY_NAME || 'Stega Sicherheitsdienst',
   trustProxy: bool(env.TRUST_PROXY, isProd),
   jobsEnabled: bool(env.JOBS_ENABLED, true),
+  // E-Mail-Versand der Leistungsnachweise (optional). Ohne SMTP_HOST wird nichts versendet.
+  smtp: {
+    host: env.SMTP_HOST || '',
+    port: parseInt(env.SMTP_PORT || '587', 10),
+    secure: bool(env.SMTP_SECURE, env.SMTP_PORT === '465'),
+    user: env.SMTP_USER || '',
+    pass: env.SMTP_PASS || '',
+    from: env.SMTP_FROM || '',
+  },
   randomToken(bytes = 18) {
     return crypto.randomBytes(bytes).toString('base64url');
   },

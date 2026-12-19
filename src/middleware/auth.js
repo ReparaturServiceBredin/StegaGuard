@@ -24,10 +24,12 @@ function clear(res) {
 }
 
 const USER_COLUMNS = `u.id, u.username, u.display_name, u.role, u.subcontractor_id, u.active, u.token_version,
-  u.must_change_password, u.privacy_accepted_at, u.privacy_version, u.personnel_no, s.name AS subcontractor_name, s.active AS subcontractor_active`;
+  u.must_change_password, u.privacy_accepted_at, u.privacy_version, u.personnel_no, s.name AS subcontractor_name, s.active AS subcontractor_active,
+  u.customer_id, cu.name AS customer_name, cu.active AS customer_active`;
 
 async function loadUser(id) {
-  return db.one(`SELECT ${USER_COLUMNS} FROM users u LEFT JOIN subcontractors s ON s.id = u.subcontractor_id WHERE u.id = $1`, [id]);
+  return db.one(`SELECT ${USER_COLUMNS} FROM users u LEFT JOIN subcontractors s ON s.id = u.subcontractor_id
+    LEFT JOIN customers cu ON cu.id = u.customer_id WHERE u.id = $1`, [id]);
 }
 
 /** Lädt req.user aus dem Cookie (falls gültig). Erneuert das Cookie gleitend. */
@@ -42,7 +44,8 @@ async function attachUser(req, res, next) {
     return next();
   }
   const user = await loadUser(payload.sub);
-  if (!user || !user.active || user.token_version !== payload.tv || (user.subcontractor_id && user.subcontractor_active === false)) {
+  if (!user || !user.active || user.token_version !== payload.tv || (user.subcontractor_id && user.subcontractor_active === false) ||
+      (user.customer_id && user.customer_active === false)) {
     clear(res);
     return next();
   }

@@ -48,7 +48,8 @@ router.put('/settings', SUPER, async (req, res) => {
   const textChanged = privacyText !== old.privacy_text;
   const row = await db.one(
     `UPDATE company SET name = $1, address = $2, retention_days = $3, geofence_mode = $4, max_shift_hours = $5,
-       control_grace_minutes = $6, privacy_text = $7, privacy_version = privacy_version + $8, updated_at = now()
+       control_grace_minutes = $6, privacy_text = $7, privacy_version = privacy_version + $8, updated_at = now(),
+       emergency_phone = $9, noshow_minutes = $10
      WHERE id = 1 RETURNING *`,
     [
       v.str(b.name, 'Firmenname', { required: true, max: 120 }),
@@ -59,10 +60,12 @@ router.put('/settings', SUPER, async (req, res) => {
       v.int(b.control_grace_minutes, 'Toleranz', { required: true, min: 0, max: 120 }),
       privacyText,
       textChanged ? 1 : 0,
+      v.str(b.emergency_phone, 'Notfallnummer Einsatzleitung', { max: 50 }),
+      v.int(b.noshow_minutes, 'No-Show-Toleranz', { min: 1, max: 240 }) || 15,
     ]
   );
   const changes = {};
-  for (const k of ['name', 'address', 'retention_days', 'geofence_mode', 'max_shift_hours', 'control_grace_minutes']) {
+  for (const k of ['name', 'address', 'retention_days', 'geofence_mode', 'max_shift_hours', 'control_grace_minutes', 'emergency_phone', 'noshow_minutes']) {
     if (old[k] !== row[k]) changes[k] = { alt: old[k], neu: row[k] };
   }
   if (textChanged) changes.privacy_text = 'geändert (Mitarbeiter müssen erneut bestätigen)';
@@ -126,6 +129,7 @@ router.get('/objects', ADMIN, async (req, res) => {
   const rows = await db.many(
     `SELECT o.id, o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min,
             o.max_shift_hours, o.notes, o.active, o.qr_active, o.qr_generated_at, b.name AS branch_name,
+            o.customer_id, (SELECT name FROM customers cu WHERE cu.id = o.customer_id) AS customer_name,
             (SELECT count(*) FROM checkpoints c WHERE c.object_id = o.id AND c.active) AS checkpoint_count,
             (SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM subcontractors s WHERE s.id IN (
                SELECT subcontractor_id FROM subcontractor_objects WHERE object_id = o.id
@@ -157,15 +161,16 @@ function objectInput(b) {
     max_shift_hours: v.int(b.max_shift_hours, 'Max. Dienstdauer', { min: 1, max: 72 }),
     notes: v.str(b.notes, 'Hinweise', { max: 2000 }),
     active: v.bool(b.active, true),
+    customer_id: v.int(b.customer_id, 'Kunde', { min: 1 }),
   };
 }
 
 router.post('/objects', SUPER, async (req, res) => {
   const o = objectInput(req.body);
   const row = await db.one(
-    `INSERT INTO objects(branch_id, name, address, lat, lng, radius_m, geofence_mode, control_interval_min, max_shift_hours, notes, active, qr_token)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, qr.createToken('o')]
+    `INSERT INTO objects(branch_id, name, address, lat, lng, radius_m, geofence_mode, control_interval_min, max_shift_hours, notes, active, qr_token, customer_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, qr.createToken('o'), o.customer_id]
   );
   await audit(req, 'create', 'object', row.id, o);
   res.status(201).json({ id: row.id });
@@ -178,8 +183,8 @@ router.put('/objects/:id', SUPER, async (req, res) => {
   if (!old) throw notFound();
   await db.query(
     `UPDATE objects SET branch_id=$1, name=$2, address=$3, lat=$4, lng=$5, radius_m=$6, geofence_mode=$7,
-       control_interval_min=$8, max_shift_hours=$9, notes=$10, active=$11 WHERE id=$12`,
-    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, id]
+       control_interval_min=$8, max_shift_hours=$9, notes=$10, active=$11, customer_id=$13 WHERE id=$12`,
+    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, id, o.customer_id]
   );
   const changes = {};
   for (const k of Object.keys(o)) if (String(old[k]) !== String(o[k])) changes[k] = { alt: old[k], neu: o[k] };
@@ -375,8 +380,9 @@ router.get('/users', ADMIN, async (req, res) => {
   let where = userScope(req.user, params, 'u');
   if (req.user.role === 'sub_admin') where += ` AND u.role = 'employee'`;
   res.json(await db.many(
-    `SELECT u.id, u.username, u.display_name, u.role, u.subcontractor_id, u.personnel_no, u.phone, u.active,
+    `SELECT u.id, u.username, u.display_name, u.role, u.subcontractor_id, u.customer_id, u.personnel_no, u.phone, u.active,
             u.must_change_password, u.privacy_accepted_at, u.last_login_at, u.created_at, s.name AS subcontractor_name,
+            (SELECT name FROM customers cu WHERE cu.id = u.customer_id) AS customer_name,
             (SELECT o.name FROM shifts sh JOIN objects o ON o.id = sh.object_id WHERE sh.user_id = u.id AND sh.ended_at IS NULL LIMIT 1) AS on_duty_at
        FROM users u LEFT JOIN subcontractors s ON s.id = u.subcontractor_id
       WHERE ${where} ORDER BY u.role, s.name NULLS FIRST, u.display_name`,
@@ -395,24 +401,27 @@ async function manageableUser(req, id) {
 }
 
 function userRoleAndSub(req, b) {
-  if (req.user.role === 'sub_admin') return { role: 'employee', subcontractor_id: req.user.subcontractor_id };
-  const role = v.oneOf(b.role, 'Rolle', ['superadmin', 'sub_admin', 'employee'], { required: true });
+  if (req.user.role === 'sub_admin') return { role: 'employee', subcontractor_id: req.user.subcontractor_id, customer_id: null };
+  const role = v.oneOf(b.role, 'Rolle', ['superadmin', 'sub_admin', 'employee', 'customer'], { required: true });
   let sub = v.int(b.subcontractor_id, 'Subunternehmer', { min: 1 });
-  if (role === 'superadmin') sub = null;
+  let customer = v.int(b.customer_id, 'Kunde', { min: 1 });
+  if (role === 'superadmin' || role === 'customer') sub = null;
+  if (role !== 'customer') customer = null;
   if (role === 'sub_admin' && !sub) throw bad('Für einen Subunternehmer-Admin muss ein Subunternehmer gewählt werden.');
-  return { role, subcontractor_id: sub };
+  if (role === 'customer' && !customer) throw bad('Für einen Kundenzugang muss ein Kunde gewählt werden.');
+  return { role, subcontractor_id: sub, customer_id: customer };
 }
 
 router.post('/users', ADMIN, async (req, res) => {
   const b = req.body;
-  const { role, subcontractor_id } = userRoleAndSub(req, b);
+  const { role, subcontractor_id, customer_id } = userRoleAndSub(req, b);
   const username = v.username(b.username);
   const pw = v.password(b.password);
   const row = await db.one(
-    `INSERT INTO users(username, password_hash, display_name, role, subcontractor_id, personnel_no, phone, active, must_change_password)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, username, display_name, role, subcontractor_id, personnel_no, active`,
+    `INSERT INTO users(username, password_hash, display_name, role, subcontractor_id, personnel_no, phone, active, must_change_password, customer_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, username, display_name, role, subcontractor_id, customer_id, personnel_no, active`,
     [username, await bcrypt.hash(pw, 12), v.str(b.display_name, 'Name', { required: true, max: 120 }), role, subcontractor_id,
-      v.str(b.personnel_no, 'Personalnummer', { max: 50 }), v.str(b.phone, 'Telefon', { max: 50 }), v.bool(b.active, true), v.bool(b.must_change_password, true)]
+      v.str(b.personnel_no, 'Personalnummer', { max: 50 }), v.str(b.phone, 'Telefon', { max: 50 }), v.bool(b.active, true), v.bool(b.must_change_password, true), customer_id]
   );
   await audit(req, 'create', 'user', row.id, row);
   res.status(201).json(row);
@@ -422,17 +431,17 @@ router.put('/users/:id', ADMIN, async (req, res) => {
   const id = idParam(req);
   const old = await manageableUser(req, id);
   const b = req.body;
-  const { role, subcontractor_id } = userRoleAndSub(req, b);
+  const { role, subcontractor_id, customer_id } = userRoleAndSub(req, b);
   const active = v.bool(b.active, true);
   if (id === req.user.id && (!active || role !== old.role)) throw bad('Sie können Ihr eigenes Konto nicht sperren oder Ihre eigene Rolle ändern.');
   const lockChanged = old.active !== active;
   const row = await db.one(
     `UPDATE users SET username=$1, display_name=$2, role=$3, subcontractor_id=$4, personnel_no=$5, phone=$6, active=$7,
-       token_version = token_version + $8 WHERE id=$9
-     RETURNING id, username, display_name, role, subcontractor_id, personnel_no, phone, active`,
+       token_version = token_version + $8, customer_id = $10 WHERE id=$9
+     RETURNING id, username, display_name, role, subcontractor_id, customer_id, personnel_no, phone, active`,
     [v.username(b.username), v.str(b.display_name, 'Name', { required: true, max: 120 }), role, subcontractor_id,
       v.str(b.personnel_no, 'Personalnummer', { max: 50 }), v.str(b.phone, 'Telefon', { max: 50 }), active,
-      lockChanged || role !== old.role ? 1 : 0, id]
+      lockChanged || role !== old.role ? 1 : 0, id, customer_id]
   );
   const changes = {};
   for (const k of Object.keys(row)) if (String(old[k]) !== String(row[k])) changes[k] = { alt: old[k], neu: row[k] };

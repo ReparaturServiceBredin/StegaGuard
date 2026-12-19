@@ -63,6 +63,31 @@ async function checkMissingCheckouts(now = new Date()) {
   return rows.length;
 }
 
+/** Geplante Schichten, die nicht angetreten wurden (bzw. unbesetzt sind), als Warnung melden. */
+async function checkNoShows(now = new Date()) {
+  const rows = await db.many(
+    `UPDATE planned_shifts p SET noshow_notified = TRUE
+       FROM company c, objects o
+      WHERE c.id = 1 AND o.id = p.object_id AND NOT p.noshow_notified
+        AND p.starts_at + make_interval(mins => c.noshow_minutes) < $1
+        AND p.starts_at > $1::timestamptz - interval '24 hours' AND p.ends_at > $1
+        AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.planned_shift_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM shifts s WHERE s.user_id = p.user_id AND s.object_id = p.object_id AND s.ended_at IS NULL)
+      RETURNING p.id, p.user_id, p.object_id, p.starts_at, o.name AS object_name`,
+    [now]
+  );
+  for (const r of rows) {
+    const msg = r.user_id
+      ? `Dienst ${fmtTime(r.starts_at)} Uhr nicht angetreten`
+      : `Schicht ${fmtTime(r.starts_at)} Uhr ist unbesetzt`;
+    await db.query(
+      `INSERT INTO alerts(type, planned_shift_id, user_id, object_id, message, due_at, created_at) VALUES ('no_show', $1, $2, $3, $4, $5, $6)`,
+      [r.id, r.user_id, r.object_id, msg, r.starts_at, now]
+    );
+  }
+  return rows.length;
+}
+
 async function enforceRetention(now = new Date()) {
   const c = await db.one('SELECT retention_days FROM company WHERE id = 1');
   if (!c) return null;
@@ -72,17 +97,18 @@ async function enforceRetention(now = new Date()) {
     const shifts = await t.query('DELETE FROM shifts WHERE ended_at IS NOT NULL AND ended_at < $1', [cutoff]);
     const scans = await t.query('DELETE FROM scans WHERE created_at < $1 AND shift_id IS NULL', [cutoff]);
     const alerts = await t.query('DELETE FROM alerts WHERE created_at < $1', [cutoff]);
+    const planned = await t.query('DELETE FROM planned_shifts WHERE ends_at < $1', [cutoff]);
     // Audit-Log wird länger aufbewahrt (Nachweis von Admin-Änderungen), standardmäßig 2 Jahre
     const auditDays = Math.max(c.retention_days, parseInt(process.env.AUDIT_RETENTION_DAYS || '730', 10));
     const audit = await t.query('DELETE FROM audit_log WHERE created_at < $1', [new Date(now.getTime() - auditDays * 86400000)]);
-    return { shifts: shifts.rowCount, scans: scans.rowCount, alerts: alerts.rowCount, audit: audit.rowCount };
+    return { shifts: shifts.rowCount, scans: scans.rowCount, alerts: alerts.rowCount, planned: planned.rowCount, audit: audit.rowCount };
   });
 }
 
 let timers = [];
 function start() {
   const safe = (fn, name) => () => fn().catch((e) => console.error(`Job ${name} fehlgeschlagen:`, e.message));
-  const minute = () => Promise.all([checkMissedControls(), checkMissingCheckouts()]);
+  const minute = () => Promise.all([checkMissedControls(), checkMissingCheckouts(), checkNoShows()]);
   timers.push(setInterval(safe(minute, 'Kontrollen'), 60 * 1000));
   timers.push(setInterval(safe(enforceRetention, 'Löschfrist'), 60 * 60 * 1000));
   setTimeout(safe(minute, 'Kontrollen'), 3000);
@@ -93,4 +119,4 @@ function stop() {
   timers = [];
 }
 
-module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, enforceRetention };
+module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, checkNoShows, enforceRetention };

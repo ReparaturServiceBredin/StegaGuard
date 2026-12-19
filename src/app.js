@@ -37,7 +37,10 @@ function createApp() {
     next();
   });
 
-  app.use(express.json({ limit: '200kb' }));
+  // Wachbuch-Einträge mit Fotos dürfen größer sein, alles andere bleibt klein
+  const bigJson = express.json({ limit: '10mb' });
+  const smallJson = express.json({ limit: '200kb' });
+  app.use((req, res, next) => (req.method === 'POST' && req.path === '/api/my/incidents' ? bigJson : smallJson)(req, res, next));
   app.use(cookieParser());
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
@@ -52,6 +55,10 @@ function createApp() {
   api.use(require('./routes/scan'));
   api.use(require('./routes/dashboard'));
   api.use(require('./routes/reports'));
+  api.use(require('./routes/planning'));
+  api.use(require('./routes/duty'));
+  api.use(require('./routes/logbook'));
+  api.use(require('./routes/portal'));
   api.use((req, res, next) => next(new HttpError(404, 'API-Endpunkt nicht gefunden.')));
   app.use('/api', api);
 

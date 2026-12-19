@@ -8,5 +8,6 @@ const DEMO_LOGINS = [
   { role: 'Subunternehmer-Admin (Neckar Security)', username: 'neckarsec', password: DEMO_PASSWORD },
   { role: 'Mitarbeiter Hauptfirma', username: 'm.schneider', password: DEMO_PASSWORD },
   { role: 'Mitarbeiter Subunternehmer', username: 'l.wagner', password: DEMO_PASSWORD },
+  { role: 'Kunde (Kundenportal Müller Logistik)', username: 'kunde.mueller', password: DEMO_PASSWORD },
 ];
 module.exports = { DEMO_PASSWORD, DEMO_LOGINS };

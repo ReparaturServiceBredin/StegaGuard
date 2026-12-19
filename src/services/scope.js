@@ -13,6 +13,10 @@ const SUB_OBJECTS_SQL = (p) => `(
 
 function objectScope(user, params, alias = 'o') {
   if (user.role === 'superadmin') return 'TRUE';
+  if (user.role === 'customer') {
+    params.push(user.customer_id);
+    return `${alias}.customer_id = $${params.length}`;
+  }
   if (user.role === 'sub_admin' || (user.role === 'employee' && user.subcontractor_id)) {
     params.push(user.subcontractor_id);
     return `${alias}.id IN ${SUB_OBJECTS_SQL('$' + params.length)}`;

@@ -17,7 +17,10 @@ const ALERT_TYPES = {
   missed_control: 'Kontrollgang verpasst',
   missing_checkout: 'Check-out fehlt',
   blocked_scan: 'Scan blockiert (außerhalb)',
+  no_show: 'Dienst nicht angetreten',
+  sos: 'NOTRUF',
+  incident: 'Kritisches Ereignis',
 };
-const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter' };
+const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 
 module.exports = { fmtDateTime, fmtDate, fmtTime, fmtHours, SCAN_TYPES, ALERT_TYPES, ROLES };

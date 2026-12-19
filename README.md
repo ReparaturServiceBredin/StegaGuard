@@ -66,6 +66,22 @@ docker compose -f docker-compose.yml -f docker-compose.http.yml up -d --build db
 
 Aufruf: `http://SERVER-IP` (in der `.env` `APP_DOMAIN=SERVER-IP` setzen).
 
+## Server hat schon Caddy (oder einen anderen Webserver) auf Port 80/443
+
+Dann nicht den mitgelieferten Nginx verwenden, sondern StegaGuard hinter den vorhandenen Webserver hängen:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build db app
+```
+
+In `/etc/caddy/Caddyfile` ergänzen und danach `systemctl reload caddy` ausführen (Caddy holt das HTTPS-Zertifikat automatisch):
+
+```
+stega.DEINEDOMAIN.de {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
 ## Installation auf einem frischen Ubuntu-Server (22.04 / 24.04)
 
 Voraussetzungen: ein Server mit öffentlicher IP (z. B. vServer, mind. 1 GB RAM), Zugriff per SSH als root bzw. mit sudo, eine eigene Domain.

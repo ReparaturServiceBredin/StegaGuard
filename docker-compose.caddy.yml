@@ -1,0 +1,11 @@
+# Betrieb hinter einem bereits vorhandenen Webserver auf dem Host (z. B. Caddy oder Plesk-nginx),
+# der Port 80/443 und HTTPS übernimmt. Die App lauscht dann nur lokal auf 127.0.0.1:8080.
+#   docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build db app
+# Caddyfile-Eintrag (/etc/caddy/Caddyfile):
+#   stega.example.de {
+#       reverse_proxy 127.0.0.1:8080
+#   }
+services:
+  app:
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:3000"

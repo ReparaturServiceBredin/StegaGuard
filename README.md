@@ -1,0 +1,195 @@
+# StegaGuard – Wachdienst-Verwaltung mit QR- und GPS-Check-in
+
+Wachpersonal scannt am Objekt mit dem Handy einen QR-Code (Dienstbeginn, Kontrollgang, Dienstende). Bei jedem Scan wird einmalig die GPS-Position erfasst und gegen den Radius des Objekts (Geofence) geprüft. Die Verwaltung (Filialen, Objekte, Subunternehmer, Mitarbeiter, Live-Karte, Protokolle, Stundenauswertung, Exporte) läuft im Browser. Die Mitarbeiter-Ansicht lässt sich als App auf dem Homescreen installieren (PWA).
+
+**Technik:** Node.js 22 (Express), PostgreSQL 16, Vanilla-JS-PWA ohne Build-Schritt, Leaflet/OpenStreetMap, html5-qrcode, PDFKit, Nginx mit Let's Encrypt, Docker Compose.
+
+---
+
+## Installation auf einem frischen Ubuntu-Server (22.04 / 24.04)
+
+Voraussetzungen: ein Server mit öffentlicher IP (z. B. vServer, mind. 1 GB RAM), Zugriff per SSH als root bzw. mit sudo, eine eigene Domain.
+
+### 1. DNS-Eintrag für die Subdomain anlegen
+
+Beim Domain-Anbieter (z. B. IONOS, Strato, All-Inkl.) einen **A-Record** anlegen:
+
+| Typ | Name    | Wert                     |
+|-----|---------|--------------------------|
+| A   | `stega` | IP-Adresse des Servers   |
+
+(Optional zusätzlich einen AAAA-Record mit der IPv6-Adresse.) Prüfen, ob er greift (kann bis zu einige Stunden dauern):
+
+```bash
+ping stega.DEINEDOMAIN.de
+```
+
+### 2. Docker installieren
+
+```bash
+sudo apt update && sudo apt install -y ca-certificates curl git
+```
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+```
+
+```bash
+sudo usermod -aG docker $USER && newgrp docker
+```
+
+Firewall (falls `ufw` aktiv ist) für SSH, HTTP und HTTPS öffnen:
+
+```bash
+sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp
+```
+
+### 3. StegaGuard herunterladen
+
+```bash
+sudo mkdir -p /opt/stegaguard && sudo chown $USER /opt/stegaguard
+```
+
+```bash
+git clone https://github.com/ReparaturServiceBredin/StegaGuard.git /opt/stegaguard
+```
+
+```bash
+cd /opt/stegaguard
+```
+
+### 4. Konfiguration anlegen
+
+```bash
+cp .env.example .env
+```
+
+Zufällige Geheimnisse erzeugen (je einmal ausführen und den Wert in `.env` eintragen):
+
+```bash
+openssl rand -base64 48
+```
+
+```bash
+nano .env
+```
+
+Mindestens anpassen: `APP_DOMAIN`, `LETSENCRYPT_EMAIL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, `QR_SECRET`.
+
+- **Zum Vorführen (Demo):** `DEMO_MODE=true` und `SHOW_DEMO_LOGINS=true`. Dann werden Demo-Daten angelegt und die Zugänge auf der Login-Seite angezeigt.
+- **Echtbetrieb:** `DEMO_MODE=false`, `SHOW_DEMO_LOGINS=false` und `ADMIN_PASSWORD` setzen (oder leer lassen, dann steht ein Einmal-Passwort im Log: `docker compose logs app`).
+
+> ⚠️ `QR_SECRET` nach dem Ausdrucken der QR-Codes nicht mehr ändern, sonst werden alle Aushänge ungültig.
+
+### 5. Zertifikat holen und starten
+
+```bash
+./scripts/init-letsencrypt.sh
+```
+
+Das Skript erzeugt ein vorläufiges Zertifikat, startet Datenbank, App und Nginx, holt das echte Let's-Encrypt-Zertifikat und lädt Nginx neu. Danach ist StegaGuard unter `https://stega.DEINEDOMAIN.de` erreichbar. Die Erneuerung läuft automatisch über den `certbot`-Container.
+
+Tipp: Mit `STAGING=1 ./scripts/init-letsencrypt.sh` vorher gegen die Testumgebung von Let's Encrypt prüfen (vermeidet deren Limit bei Fehlversuchen).
+
+### 6. Status und Logs
+
+```bash
+docker compose ps
+```
+
+```bash
+docker compose logs -f app
+```
+
+---
+
+## Update
+
+```bash
+cd /opt/stegaguard && ./scripts/backup.sh
+```
+
+```bash
+git pull && docker compose up -d --build
+```
+
+Datenbank-Migrationen laufen beim Start automatisch.
+
+## Backup der Datenbank
+
+Manuell:
+
+```bash
+./scripts/backup.sh
+```
+
+Täglich um 03:15 Uhr per Cron (`crontab -e`):
+
+```
+15 3 * * * cd /opt/stegaguard && ./scripts/backup.sh >> backups/backup.log 2>&1
+```
+
+Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich regelmäßig auf einen anderen Rechner/Speicher kopieren. Wiederherstellen:
+
+```bash
+./scripts/restore.sh backups/stegaguard-JJJJMMTT-HHMMSS.sql.gz
+```
+
+---
+
+## Demo-Modus
+
+- Demo-Daten: 1 Hauptfirma, 2 Filialen (Heilbronn, Neckarsulm), 4 Objekte mit echten Koordinaten in der Region Heilbronn, 2 Subunternehmer, 8 Mitarbeiter, Protokolle der letzten 14 Tage inkl. Warnungen sowie 4 aktuell laufende Dienste.
+- Zugänge (Passwort jeweils `Demo2026!`): `admin` (Superadmin), `nordwacht` und `neckarsec` (Subunternehmer-Admins), `m.schneider`, `a.fischer`, `t.becker`, `s.hoffmann` (Hauptfirma), `k.yilmaz`, `j.koch`, `l.wagner`, `d.richter` (Subunternehmer).
+- **QR-Druckansicht** (Menü): Test-QR-Codes am Bildschirm zeigen und mit dem Handy (als Mitarbeiter angemeldet) scannen. Wer nicht in Heilbronn ist, sieht dabei die Markierung „Außerhalb des Radius“, also genau das Verhalten aus dem Echtbetrieb.
+- **Einstellungen → Demo-Daten zurücksetzen** stellt den Auslieferungszustand wieder her.
+
+## Funktionsüberblick
+
+| Bereich | Umsetzung |
+|---|---|
+| Rollen | Superadmin (alles), Subunternehmer-Admin (nur eigene Mitarbeiter und zugewiesene Objekte), Mitarbeiter (nur eigene Mobil-Ansicht) |
+| Login | Benutzername + Passwort (bcrypt), httpOnly-Sitzungscookie (JWT), Passwort ändern, Konten sperren, Pflicht-Passwortwechsel |
+| QR-Codes | signierte, zufällige Tokens (HMAC), pro Objekt und Kontrollpunkt, neu erzeugen/sperren, druckfertiges PDF |
+| Check-in/-out | GPS ist Pflicht, gespeichert werden Serverzeit, Koordinaten, Genauigkeit, Entfernung und Gerät; Geofence wahlweise markieren oder blockieren |
+| Schutz | ein offener Dienst pro Mitarbeiter (DB-Index), Hinweis bei Check-out nach X Stunden, Admin-Korrektur mit Pflicht-Begründung und Protokoll |
+| Kontrollgänge | Intervall je Objekt, Countdown + Browser-Benachrichtigung, verpasste Intervalle werden automatisch als Warnung erzeugt |
+| Dashboard | Live-Liste + Karte, Warnungen, Protokoll mit Filtern, Stundenauswertung, CSV-/PDF-Export |
+| Datenschutz | GPS nur beim Scan, Hinweistext mit gespeicherter Bestätigung, einstellbare Löschfrist (automatisch), Audit-Log |
+
+**Hinweis zu Erinnerungen:** Kontrollgang-Erinnerungen werden von der geöffneten App ausgelöst. Läuft der Browser im Hintergrund oder ist der Bildschirm aus, können Handys sie verzögern. Echte Push-Nachrichten (Web Push) wären eine mögliche Erweiterung.
+
+**Hinweis Datenschutz:** Der mitgelieferte Hinweistext ist ein Muster und sollte vor dem Echtbetrieb rechtlich geprüft werden (ggf. Betriebsrat einbeziehen).
+
+---
+
+## Entwicklung
+
+```bash
+npm install
+```
+
+```bash
+DATABASE_URL=postgres://stega:stega@localhost:5432/stegaguard DEMO_MODE=true npm run dev
+```
+
+Tests (benötigen eine leere PostgreSQL-Datenbank `stegaguard_test`):
+
+```bash
+npm test
+```
+
+Ordnerstruktur:
+
+```
+src/
+  server.js            Start, Migrationen, Hintergrundjobs
+  app.js               Express-App, Sicherheitsheader, Routing
+  db/                  Verbindung, Migrationen (migrations/*.sql), Seed, Bootstrap
+  routes/              auth, admin (Stammdaten/QR), scan (Mitarbeiter), dashboard, reports (Export)
+  services/            QR-Tokens, Geofence, PDF, Filter, Jobs, Audit
+public/                PWA (index.html, sw.js, manifest, js/views/*, css)
+nginx/templates/       Nginx-Konfiguration (Domain per Umgebungsvariable)
+scripts/               init-letsencrypt.sh, backup.sh, restore.sh, make-icons.js
+test/                  Integrationstests (node:test + supertest)
+```

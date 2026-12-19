@@ -1,0 +1,11 @@
+# NUR ZUM SCHNELLEN ANSCHAUEN ohne HTTPS (Zugriff über http://SERVER-IP):
+#   docker compose -f docker-compose.yml -f docker-compose.http.yml up -d --build db app
+# Die Verwaltung funktioniert, aber Kamera und GPS am Handy NICHT (Browser verlangen HTTPS).
+# Für die volle Vorführung stattdessen APP_DOMAIN=stega.<IP-mit-Bindestrichen>.sslip.io + init-letsencrypt.sh nutzen.
+services:
+  app:
+    ports:
+      - "80:3000"
+    environment:
+      PUBLIC_URL: http://${APP_DOMAIN}
+      COOKIE_SECURE: "false"

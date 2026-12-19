@@ -6,6 +6,26 @@ Wachpersonal scannt am Objekt mit dem Handy einen QR-Code (Dienstbeginn, Kontrol
 
 ---
 
+## Ohne eigene Domain vorführen (sslip.io)
+
+Kamera und GPS funktionieren im Browser nur über HTTPS, und dafür braucht es einen Hostnamen. Ohne eigene Domain nutzt man den kostenlosen Dienst **sslip.io**: Er löst jeden Namen, der eine IP enthält, auf genau diese IP auf.
+
+Beispiel: Server-IP `203.0.113.10`, dann in der `.env`:
+
+```
+APP_DOMAIN=stega.203-0-113-10.sslip.io
+```
+
+Kein DNS-Eintrag nötig. Danach weiter mit den Schritten 2–5 unten (Schritt 1 entfällt). Später lässt sich auf eine eigene Domain umstellen: `APP_DOMAIN` ändern und `./scripts/init-letsencrypt.sh` erneut ausführen. Die QR-Codes müssen dann neu gedruckt werden, weil sie die Adresse enthalten.
+
+**Nur die Verwaltung im Browser ansehen, ganz ohne HTTPS** (Handy-Scan und GPS gehen dann *nicht*):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.http.yml up -d --build db app
+```
+
+Aufruf: `http://SERVER-IP` (in der `.env` `APP_DOMAIN=SERVER-IP` setzen).
+
 ## Installation auf einem frischen Ubuntu-Server (22.04 / 24.04)
 
 Voraussetzungen: ein Server mit öffentlicher IP (z. B. vServer, mind. 1 GB RAM), Zugriff per SSH als root bzw. mit sudo, eine eigene Domain.

@@ -180,3 +180,15 @@ export function loadScript(src) {
   }
   return loaded[src];
 }
+
+/** Hinweis für die Demo ohne Domain/HTTPS: Scan und GPS sind dann im Browser gesperrt. */
+export const NO_HTTPS = !window.isSecureContext;
+export function noHttpsNotice(compact = false) {
+  if (!NO_HTTPS) return '';
+  return html`<div class="notice warn demo-info">
+    <b>ℹ️ Demo-Version ohne Domain</b><br>
+    Diese Demo läuft ohne eigene Domain (ohne HTTPS). Deshalb funktionieren <b>QR-Scan mit der Handykamera und die GPS-Standorterfassung nicht</b>. Browser erlauben Kamera und Standort nur auf HTTPS-Seiten.
+    ${compact ? '' : html`<br>Alle anderen Funktionen können Sie normal ausprobieren: Live-Übersicht, Warnungen, Protokolle, Stundenauswertung, Exporte (CSV/PDF), QR-Codes und die Verwaltung von Filialen, Objekten, Subunternehmern und Mitarbeitern. Die Beispieldaten der letzten 14 Tage zeigen, wie Scans und Warnungen im Echtbetrieb aussehen.`}
+    <br><small>Mit eigener Domain (oder kostenloser sslip.io-Adresse) und HTTPS ist der Scan sofort verfügbar.</small>
+  </div>`;
+}

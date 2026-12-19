@@ -1,5 +1,5 @@
 // Verwaltungsoberfläche: Layout, Navigation, Routing
-import { html } from '../ui.js';
+import { html, noHttpsNotice } from '../ui.js';
 import { router, logout } from '../app.js';
 import { accountView } from './shared.js';
 
@@ -37,6 +37,7 @@ export function mountAdmin(app, me) {
           <h1 id="page-title">StegaGuard</h1>
           ${me.demoMode ? html`<span class="badge orange">DEMO</span>` : ''}
         </header>
+        <div class="content content-banner">${noHttpsNotice()}</div>
         <main id="admin-main" class="content"></main>
       </div>
       <div class="sidebar-backdrop" id="sb-back"></div>

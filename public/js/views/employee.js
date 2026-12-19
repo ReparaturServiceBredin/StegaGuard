@@ -1,6 +1,6 @@
 // Mobil-Ansicht für Wachpersonal: Dienststatus, QR-Scan mit GPS, Kontrollgänge, Historie
 import { get, post } from '../api.js';
-import { html, raw, toast, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge } from '../ui.js';
+import { html, raw, toast, noHttpsNotice, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge } from '../ui.js';
 import { router, logout, start, state } from '../app.js';
 import { accountView } from './shared.js';
 
@@ -15,6 +15,7 @@ export function mountEmployee(app, user) {
         <div class="brand"><img src="/icons/icon.svg" alt="" width="30" height="30"><span>StegaGuard</span></div>
         <div class="emp-user">${me.displayName}${me.subcontractorName ? html`<small>${me.subcontractorName}</small>` : ''}</div>
       </header>
+      <div class="emp-banner">${noHttpsNotice(true)}</div>
       <main id="emp-main" class="emp-main"></main>
       <nav class="emp-nav">
         <a href="#/" data-nav="/"><span>🛡️</span>Dienst</a>
@@ -235,7 +236,12 @@ async function scanView(action) {
   const A = ACTION_TEXT[action];
 
   if (!window.isSecureContext) {
-    shell(A.title, A.cls, html`<div class="card error-card"><h3>HTTPS erforderlich</h3><p>Kamera und Standort funktionieren nur über eine sichere Verbindung (https://). Bitte die Adresse mit https:// aufrufen.</p></div>`);
+    shell(A.title, A.cls, html`<div class="card error-card"><h3>📷 Scan in dieser Demo nicht verfügbar</h3>
+      <p>Diese Demo läuft ohne eigene Domain (ohne HTTPS). Browser erlauben Kamera und GPS nur auf HTTPS-Seiten. Deshalb ist der QR-Scan hier nicht möglich.</p>
+      <p>Im Echtbetrieb mit Domain läuft der Ablauf so: <b>1.</b> Standort wird erfasst, <b>2.</b> QR-Code am Objekt scannen, <b>3.</b> Bestätigung mit Zeit, Objekt und Entfernung. Liegt man außerhalb des erlaubten Radius, wird der Scan rot markiert.</p>
+      <p class="small muted">Unter „Historie“ sehen Sie Beispiel-Dienste dieses Mitarbeiters.</p>
+      <button class="btn btn-primary btn-block" id="back2">Zurück zur Übersicht</button></div>`);
+    root.querySelector('#back2').onclick = () => { location.hash = '#/'; };
     return;
   }
 

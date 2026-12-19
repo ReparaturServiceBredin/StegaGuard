@@ -1,6 +1,6 @@
 /* StegaGuard Service Worker: App-Shell-Cache + Benachrichtigungen.
    API-Aufrufe werden nie gecacht (Scans brauchen immer eine Online-Verbindung). */
-const VERSION = 'sg-v1';
+const VERSION = 'sg-v2';
 const SHELL = [
   '/', '/css/app.css', '/js/app.js', '/js/api.js', '/js/ui.js', '/js/map.js',
   '/js/views/login.js', '/js/views/employee.js', '/js/views/admin.js', '/js/views/dashboard.js',

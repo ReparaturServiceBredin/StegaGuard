@@ -1,6 +1,6 @@
 // Anmeldung, Passwort-Pflichtänderung, Datenschutz-Hinweis
 import { get, post } from '../api.js';
-import { html, toast, formData, submitting } from '../ui.js';
+import { html, toast, formData, submitting, noHttpsNotice } from '../ui.js';
 import { logout } from '../app.js';
 
 export async function renderLogin(app, onSuccess) {
@@ -17,7 +17,7 @@ export async function renderLogin(app, onSuccess) {
         <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
         <button class="btn btn-primary btn-block btn-lg" type="submit">Anmelden</button>
       </form>
-      ${!window.isSecureContext ? html`<div class="notice warn">Hinweis: Diese Seite wird nicht über HTTPS aufgerufen. Kamera und GPS funktionieren im Browser nur über HTTPS.</div>` : ''}
+      ${noHttpsNotice(true)}
     </div>
     ${cfg.demoLogins.length ? html`
     <div class="demo-box">

@@ -6,7 +6,47 @@ Wachpersonal scannt am Objekt mit dem Handy einen QR-Code (Dienstbeginn, Kontrol
 
 ---
 
-## Ohne eigene Domain vorführen (sslip.io)
+## Schnellstart: Demo nur zum Durchklicken (ohne Domain, ohne HTTPS)
+
+Ideal, um StegaGuard erst einmal anzuschauen. Aufruf über `http://SERVER-IP`.
+**Einschränkung:** QR-Scan mit der Handykamera und die GPS-Erfassung funktionieren so nicht, weil Browser das nur über HTTPS erlauben. Die App zeigt dazu einen Hinweis an. Alles andere (Live-Übersicht, Warnungen, Protokolle, Stunden, Exporte, Verwaltung, QR-Code-PDFs) kann man mit den Beispieldaten komplett ausprobieren.
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+```
+
+```bash
+sudo git clone https://github.com/ReparaturServiceBredin/StegaGuard.git /opt/stegaguard && cd /opt/stegaguard
+```
+
+```bash
+sudo cp .env.example .env && sudo nano .env
+```
+
+In der `.env` setzen (`SERVER-IP` durch die IP des Servers ersetzen):
+
+```
+APP_DOMAIN=SERVER-IP
+POSTGRES_PASSWORD=ein-beliebiges-langes-passwort
+JWT_SECRET=beliebiger-langer-text-1
+QR_SECRET=beliebiger-langer-text-2
+DEMO_MODE=true
+SHOW_DEMO_LOGINS=true
+```
+
+```bash
+sudo docker compose -f docker-compose.yml -f docker-compose.http.yml up -d --build db app
+```
+
+Nach ca. 1–2 Minuten im Browser `http://SERVER-IP` öffnen. Die Demo-Zugänge stehen auf der Login-Seite. Port 80 muss am Server freigegeben sein.
+
+Stoppen:
+
+```bash
+sudo docker compose -f docker-compose.yml -f docker-compose.http.yml down
+```
+
+## Ohne eigene Domain mit vollem Funktionsumfang (sslip.io)
 
 Kamera und GPS funktionieren im Browser nur über HTTPS, und dafür braucht es einen Hostnamen. Ohne eigene Domain nutzt man den kostenlosen Dienst **sslip.io**: Er löst jeden Namen, der eine IP enthält, auf genau diese IP auf.
 

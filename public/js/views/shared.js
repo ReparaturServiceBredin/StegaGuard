@@ -1,0 +1,55 @@
+// Gemeinsame Ansichten (Konto)
+import { post } from '../api.js';
+import { html, toast, formData, submitting, ROLES } from '../ui.js';
+import { logout, state } from '../app.js';
+
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+
+export function accountView(root, me) {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  root.innerHTML = String(html`
+    <section class="account">
+      <h2 class="page-title">Mein Konto</h2>
+      <div class="card">
+        <dl class="kv">
+          <dt>Name</dt><dd>${me.displayName}</dd>
+          <dt>Benutzername</dt><dd>${me.username}</dd>
+          <dt>Rolle</dt><dd>${ROLES[me.role]}</dd>
+          <dt>Firma</dt><dd>${me.subcontractorName || me.companyName}</dd>
+          ${me.personnelNo ? html`<dt>Personalnr.</dt><dd>${me.personnelNo}</dd>` : ''}
+        </dl>
+      </div>
+      ${!standalone ? html`<div class="card">
+        <h3>📲 Als App installieren</h3>
+        ${ios ? html`<p>Safari: Teilen-Symbol <b>□↑</b> antippen → <b>„Zum Home-Bildschirm“</b>.</p>`
+    : html`<p>StegaGuard lässt sich wie eine App auf dem Startbildschirm ablegen.</p><button class="btn" id="install">App installieren</button>`}
+      </div>` : ''}
+      <div class="card">
+        <h3>Passwort ändern</h3>
+        <form id="pw">
+          <label>Aktuelles Passwort<input type="password" name="currentPassword" autocomplete="current-password" required></label>
+          <label>Neues Passwort (mind. 8 Zeichen)<input type="password" name="newPassword" autocomplete="new-password" minlength="8" required></label>
+          <label>Wiederholen<input type="password" name="repeat" autocomplete="new-password" minlength="8" required></label>
+          <button class="btn btn-primary" type="submit">Passwort ändern</button>
+        </form>
+      </div>
+      ${me.role === 'employee' ? html`<div class="card"><h3>Datenschutz</h3><p class="pre small">${me.privacyText}</p></div>` : ''}
+      <button class="btn btn-danger btn-block" id="logout">Abmelden</button>
+    </section>`);
+  root.querySelector('#logout').onclick = logout;
+  const ib = root.querySelector('#install');
+  if (ib) ib.onclick = async () => {
+    if (!installPrompt) return toast('Bitte im Browser-Menü „App installieren“ bzw. „Zum Startbildschirm hinzufügen“ wählen.', 'info', 7000);
+    installPrompt.prompt();
+    installPrompt = null;
+  };
+  const f = root.querySelector('#pw');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(f);
+    if (d.newPassword !== d.repeat) return toast('Die Passwörter stimmen nicht überein.', 'error');
+    await submitting(f.querySelector('button'), () => post('/auth/password', d)).then(() => { toast('Passwort geändert.', 'success'); f.reset(); }).catch(() => {});
+  });
+}

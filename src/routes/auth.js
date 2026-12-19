@@ -57,7 +57,7 @@ router.post('/auth/logout', (req, res) => {
 });
 
 router.get('/me', requireAuth, async (req, res) => {
-  const c = await db.one('SELECT name, privacy_text, privacy_version FROM company WHERE id = 1');
+  const c = await db.one('SELECT name, privacy_text, privacy_version, retention_days FROM company WHERE id = 1');
   const u = req.user;
   res.json({
     id: u.id,
@@ -69,7 +69,7 @@ router.get('/me', requireAuth, async (req, res) => {
     personnelNo: u.personnel_no,
     mustChangePassword: u.must_change_password,
     privacyAccepted: !!u.privacy_accepted_at && u.privacy_version === c.privacy_version,
-    privacyText: c.privacy_text,
+    privacyText: c.privacy_text.replace(/\{LOESCHFRIST\}/g, String(c.retention_days)),
     privacyVersion: c.privacy_version,
     companyName: c.name,
     demoMode: config.demoMode,

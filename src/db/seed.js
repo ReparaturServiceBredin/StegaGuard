@@ -155,7 +155,7 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     };
 
     /** Erzeugt einen vollständigen Dienst inkl. Kontrollscans. end = null -> offen. */
-    const addShift = async (userId, o, start, end, { outsideIn = false, missRate = 0.04, missAt = [] } = {}) => {
+    const addShift = async (userId, o, start, end, { outsideIn = false, missRate = 0.04, missAt = [], noCheckout = false } = {}) => {
       const sh = await ins(
         `INSERT INTO shifts(user_id, object_id, subcontractor_id, started_at, ended_at, control_interval_min, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$4) RETURNING id`,
@@ -187,7 +187,7 @@ async function seed({ log = console.log, now = new Date() } = {}) {
         nextDue = new Date(due);
       }
       if (end) {
-        await addScan(sh.id, userId, o, 'check_out', end);
+        if (!noCheckout) await addScan(sh.id, userId, o, 'check_out', end);
         await t.query('UPDATE shifts SET next_control_due_at = NULL WHERE id = $1', [sh.id]);
       } else {
         await t.query('UPDATE shifts SET next_control_due_at = $2 WHERE id = $1', [sh.id, nextDue]);
@@ -239,7 +239,8 @@ async function seed({ log = console.log, now = new Date() } = {}) {
         if (!correctedDone && day === 6 && p.o.key === 'buero') {
           correctedDone = true;
           const realEnd = end;
-          const sid = await addShift(userId, p.o, start, null, { missRate: 0 });
+          const sid = await addShift(userId, p.o, start, realEnd, { missRate: 0, noCheckout: true });
+          await t.query('UPDATE shifts SET ended_at = NULL WHERE id = $1', [sid]);
           const forgottenUntil = new Date(start.getTime() + 13 * HOUR);
           await addAlert('missing_checkout', { shiftId: sid, userId, o: p.o, at: forgottenUntil,
             message: `Kein Check-out nach ${12} Stunden` });

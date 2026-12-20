@@ -17,7 +17,7 @@ async function generateForOrder(q, orderId, from, to) {
        FROM orders o
        CROSS JOIN generate_series($2::date, $3::date, interval '1 day') d
        CROSS JOIN generate_series(1, 20) n
-      WHERE o.id = $1 AND o.active AND o.start_time IS NOT NULL AND o.end_time IS NOT NULL
+      WHERE o.id = $1 AND o.active AND o.kind = 'recurring' AND o.start_time IS NOT NULL AND o.end_time IS NOT NULL
         AND n <= o.headcount
         AND EXTRACT(ISODOW FROM d)::int = ANY(o.weekdays)
         AND d::date >= o.valid_from AND (o.valid_to IS NULL OR d::date <= o.valid_to)
@@ -26,7 +26,25 @@ async function generateForOrder(q, orderId, from, to) {
      RETURNING id`,
     [orderId, from, to, config.timezone]
   );
-  return r.rowCount;
+  // Veranstaltungen: je Position × Anzahl × Veranstaltungstag (Wochentage spielen keine Rolle)
+  const ev = await q.query(
+    `INSERT INTO planned_shifts(order_id, object_id, position_id, starts_at, ends_at)
+     SELECT o.id, o.object_id, pos.id,
+            (d::date + pos.start_time) AT TIME ZONE $4,
+            ((d::date + CASE WHEN pos.end_time <= pos.start_time THEN 1 ELSE 0 END) + pos.end_time) AT TIME ZONE $4
+       FROM orders o
+       JOIN order_positions pos ON pos.order_id = o.id
+       CROSS JOIN generate_series($2::date, $3::date, interval '1 day') d
+       CROSS JOIN generate_series(1, 50) n
+      WHERE o.id = $1 AND o.active AND o.kind = 'event'
+        AND n <= pos.headcount
+        AND d::date >= o.valid_from AND d::date <= COALESCE(o.valid_to, o.valid_from)
+        AND (SELECT count(*) FROM planned_shifts p
+              WHERE p.position_id = pos.id AND p.starts_at = (d::date + pos.start_time) AT TIME ZONE $4) < n
+     RETURNING id`,
+    [orderId, from, to, config.timezone]
+  );
+  return r.rowCount + ev.rowCount;
 }
 
 /**

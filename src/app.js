@@ -48,6 +48,9 @@ function createApp() {
   // ---- API ----
   const api = express.Router();
   api.use((req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  // GPS-Tracker melden sich ohne Login und ohne CSRF-Header (eigene Absicherung per Geräte-/Webhook-Schlüssel)
+  const tracker = require('./routes/tracker');
+  api.use('/tracker', tracker.publicRouter);
   api.use(attachUser);
   api.use(csrfGuard);
   api.use(require('./routes/auth'));
@@ -64,6 +67,7 @@ function createApp() {
   api.use(require('./routes/selfservice'));
   api.use(require('./routes/emergency'));
   api.use(require('./routes/keys'));
+  api.use(tracker.router);
   api.use((req, res, next) => next(new HttpError(404, 'API-Endpunkt nicht gefunden.')));
   app.use('/api', api);
 

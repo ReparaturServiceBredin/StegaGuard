@@ -175,8 +175,8 @@ async function openShiftsFor(user) {
   let objCond = 'TRUE';
   if (user.subcontractor_id) { params.push(user.subcontractor_id); objCond = `p.object_id IN ${SUB_OBJECTS_SQL('$1')}`; }
   const rows = await db.many(
-    `SELECT p.id, p.object_id, p.starts_at, p.ends_at, p.note, o.name AS object_name, o.address AS object_address, ord.title AS order_title
-       FROM planned_shifts p JOIN objects o ON o.id = p.object_id LEFT JOIN orders ord ON ord.id = p.order_id
+    `SELECT p.id, p.object_id, p.starts_at, p.ends_at, p.note, o.name AS object_name, o.address AS object_address, concat_ws(': ', ord.title, pos.title) AS order_title
+       FROM planned_shifts p JOIN objects o ON o.id = p.object_id LEFT JOIN orders ord ON ord.id = p.order_id LEFT JOIN order_positions pos ON pos.id = p.position_id
       WHERE p.user_id IS NULL AND o.active AND p.starts_at > now() + interval '30 minutes' AND p.starts_at < now() + interval '21 days'
         AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.planned_shift_id = p.id) AND ${objCond}
       ORDER BY p.starts_at LIMIT 60`, params);

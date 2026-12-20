@@ -59,7 +59,7 @@ export async function planView(main, me) {
             const dev = s.flags.map((f) => (f.type === 'late' ? `+${f.minutes}′` : `−${f.minutes}′ früher`)).join(' ');
             const q = s.qual_issues && s.qual_issues.length;
             return html`<button class="chip st-${kind} ${q ? 'qual-warn' : ''}" data-ps="${s.id}" title="${label}${dev ? ` · ${dev}` : ''}${q ? ` · ${s.qual_issues.join(' ')}` : ''}">
-              <b>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)}</b><span>${q ? '⚠ ' : ''}${s.display_name || 'offen'}</span>${s.absence ? html`<em class="abs-flag">abwesend: ${s.absence}</em>` : ''}
+              <b>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)}</b>${s.position_title ? html`<i class="pos">${s.position_title}</i>` : ''}<span>${q ? '⚠ ' : ''}${s.display_name || 'offen'}</span>${s.absence ? html`<em class="abs-flag">abwesend: ${s.absence}</em>` : ''}
               <small>${label}${dev ? html` · <em>${dev}</em>` : ''}</small></button>`;
           })}
           ${sup ? html`<button class="chip-add" data-add="${o.id}|${d}" aria-label="Schicht hinzufügen">+</button>` : ''}
@@ -88,6 +88,7 @@ export async function planView(main, me) {
       <dl class="kv">
         <dt>Soll</dt><dd>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)} Uhr ${badge(label, kind)}</dd>
         ${s.order_title ? html`<dt>Auftrag</dt><dd>${s.order_title}</dd>` : ''}
+        ${s.position_title ? html`<dt>Position</dt><dd>${s.position_title}</dd>` : ''}
         ${started ? html`<dt>Ist</dt><dd>${fmtDateTime(s.actual_started_at)} – ${s.actual_ended_at ? fmtTime(s.actual_ended_at) : 'läuft'}
           ${s.flags.map((f) => badge(f.type === 'late' ? `${f.minutes} Min. zu spät` : `${f.minutes} Min. zu früh beendet`, 'orange'))}</dd>` : ''}
       </dl>

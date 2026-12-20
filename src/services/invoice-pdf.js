@@ -45,8 +45,8 @@ function invoicePdf(inv) {
   const rx = W - 230;
   const meta = [
     ['Rechnungsnummer', inv.number || 'ENTWURF'],
-    ['Rechnungsdatum', fmtDate(inv.created_at || new Date())],
-    ['Leistungszeitraum', monthName(inv.month)],
+    ['Rechnungsdatum', inv.status === 'draft' ? '–' : fmtDate(inv.issued_at || inv.created_at || new Date())],
+    ['Leistungszeitraum', inv.period_label || monthName(inv.month)],
     ['Fällig am', inv.due_date ? fmtDate(inv.due_date) : '–'],
   ];
   let y = 150;
@@ -57,13 +57,13 @@ function invoicePdf(inv) {
   }
 
   y = 260;
-  if (inv.status === 'cancelled') {
-    doc.save().rotate(-20, { origin: [W / 2, 400] }).font('Helvetica-Bold').fontSize(70).fillColor('#c0392b').opacity(0.18)
-      .text('STORNIERT', 0, 360, { width: W, align: 'center' }).restore();
+  if (inv.status === 'cancelled' || inv.status === 'draft') {
+    doc.save().rotate(-20, { origin: [W / 2, 400] }).font('Helvetica-Bold').fontSize(70).fillColor(inv.status === 'draft' ? '#6b7280' : '#c0392b').opacity(0.18)
+      .text(inv.status === 'draft' ? 'ENTWURF' : 'STORNIERT', 0, 360, { width: W, align: 'center' }).restore();
   }
   doc.font('Helvetica-Bold').fontSize(16).fillColor(NAVY).text(`Rechnung ${inv.number || '(Entwurf)'}`, 50, y);
   doc.font('Helvetica').fontSize(10).fillColor('#1f2a37')
-    .text(`Für die im ${monthName(inv.month)} erbrachten Sicherheitsdienstleistungen berechnen wir Ihnen:`, 50, doc.y + 6, { width: W - 100 });
+    .text(inv.period_label ? `Für die Sicherheitsdienstleistungen „${inv.period_label}“ berechnen wir Ihnen:` : `Für die im ${monthName(inv.month)} erbrachten Sicherheitsdienstleistungen berechnen wir Ihnen:`, 50, doc.y + 6, { width: W - 100 });
 
   // Tabelle
   y = doc.y + 14;

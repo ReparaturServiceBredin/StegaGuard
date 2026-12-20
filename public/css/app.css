@@ -460,3 +460,11 @@ ul.plain.compact li { padding: 4px 0; }
 .terminal-link { margin-top: 14px; }
 .terminal-who h3 { margin-top: 0; }
 .keys-view .scan-head { margin: -16px -16px 12px; }
+
+/* Veranstaltungen: Auftragsformular */
+#mf .ev-only { display: none; }
+#mf.is-event .ev-only { display: revert; }
+#mf.is-event .rec-only { display: none; }
+#mf .positions .table input { width: 100%; min-width: 4.5rem; }
+#mf .positions .table td { padding: 4px; }
+.chip .pos { display: block; font-style: normal; font-size: .72rem; font-weight: 600; color: var(--red, #c8102e); }

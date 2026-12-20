@@ -153,7 +153,8 @@ function splitShift(start, end, rules) {
 async function rules() {
   return db.one(`SELECT to_char(night_start, 'HH24:MI') AS night_start, to_char(night_end, 'HH24:MI') AS night_end,
     night_pct, sunday_pct, holiday_pct, holiday_state, bill_sunday_holiday, vat_rate, payment_days, invoice_prefix,
-    name, address, tax_number, vat_id, iban, bic, bank_name FROM company WHERE id = 1`);
+    name, address, tax_number, vat_id, iban, bic, bank_name, reminders_enabled, reminder_after_days, reminder_max,
+    datev_consultant_no, datev_client_no, datev_revenue_account, datev_debitor_start, auto_invoice_day FROM company WHERE id = 1`);
 }
 
 const monthRange = (month) => [`${month}-01`, config.timezone];
@@ -229,28 +230,45 @@ async function subcontractorStatement(month) {
 }
 
 /** Rechnungspositionen für einen Kunden und Monat (Vorschau oder Grundlage der Rechnung). */
-async function invoiceDraft(customerId, month) {
+/**
+ * Rechnungsentwurf für einen Kunden: alle beendeten Dienste eines Monats – oder (orderId) alle Dienste einer Veranstaltung.
+ * Gruppiert nach Auftrag und Position; der Stundensatz der Position hat Vorrang vor dem des Auftrags.
+ */
+async function invoiceDraft(customerId, month, { orderId = null } = {}) {
   const r = await rules();
   const report = require('./report');
   const customer = await db.one('SELECT id, name, contact_name, address, email FROM customers WHERE id = $1', [customerId]);
   if (!customer) return null;
-  const params = [...monthRange(month), customerId];
+  const params = orderId ? [orderId, customerId] : [...monthRange(month), customerId];
+  const where = orderId
+    ? 'p.order_id = $1 AND o.customer_id = $2'
+    : `o.customer_id = $3 AND ${MONTH_COND('s.started_at')}`;
   const shifts = await db.many(
-    `SELECT s.id, s.object_id, s.planned_shift_id, s.started_at, s.ended_at, o.name AS object_name
+    `SELECT s.id, s.object_id, s.planned_shift_id, s.started_at, s.ended_at, o.name AS object_name,
+            pos.id AS position_id, pos.title AS position_title, pos.hourly_rate AS position_rate
        FROM shifts s JOIN objects o ON o.id = s.object_id
-      WHERE s.ended_at IS NOT NULL AND o.customer_id = $3 AND ${MONTH_COND('s.started_at')} ORDER BY s.started_at`, params);
+       LEFT JOIN planned_shifts p ON p.id = s.planned_shift_id
+       LEFT JOIN order_positions pos ON pos.id = p.position_id
+      WHERE s.ended_at IS NOT NULL AND ${where} ORDER BY s.started_at`, params);
   const running = await db.one(
-    `SELECT count(*)::int AS n FROM shifts s JOIN objects o ON o.id = s.object_id WHERE s.ended_at IS NULL AND o.customer_id = $3 AND ${MONTH_COND('s.started_at')}`, params);
+    `SELECT count(*)::int AS n FROM shifts s JOIN objects o ON o.id = s.object_id LEFT JOIN planned_shifts p ON p.id = s.planned_shift_id
+      WHERE s.ended_at IS NULL AND ${where}`, params);
   const groups = new Map();
   const unpriced = [];
+  let first = null;
+  let last = null;
   for (const s of shifts) {
     const order = await report.orderForShift(db, s);
-    if (!order || order.hourly_rate == null) { unpriced.push({ shift_id: s.id, object_name: s.object_name, started_at: s.started_at }); continue; }
-    const key = order.id;
-    const g = groups.get(key) || { order_id: order.id, title: order.title, object_name: s.object_name, rate: Number(order.hourly_rate), shifts: 0, total: 0, sunday: 0, holiday: 0 };
+    const rate = s.position_rate != null ? s.position_rate : order && order.hourly_rate;
+    if (!order || rate == null) { unpriced.push({ shift_id: s.id, object_name: s.object_name, started_at: s.started_at }); continue; }
+    const key = `${order.id}:${s.position_id || 0}`;
+    const title = s.position_title ? `${order.title}: ${s.position_title}` : order.title;
+    const g = groups.get(key) || { order_id: order.id, title, object_name: s.object_name, rate: Number(rate), shifts: 0, total: 0, sunday: 0, holiday: 0 };
     const sp = splitShift(s.started_at, s.ended_at, r);
     g.shifts++; g.total += sp.total; g.sunday += sp.sunday; g.holiday += sp.holiday;
     groups.set(key, g);
+    if (!first || s.started_at < first) first = s.started_at;
+    if (!last || s.ended_at > last) last = s.ended_at;
   }
   const lines = [];
   for (const g of groups.values()) {
@@ -260,20 +278,20 @@ async function invoiceDraft(customerId, month) {
       if (g.sunday > 0) {
         const q = round2(g.sunday);
         const p = round2(g.rate * r.sunday_pct / 100);
-        lines.push({ text: `Sonntagszuschlag ${Number(r.sunday_pct)} % – ${g.object_name}`, qty: q, unit: 'Std.', price: p, amount: round2(q * p) });
+        lines.push({ text: `Sonntagszuschlag ${Number(r.sunday_pct)} % – ${g.title}`, qty: q, unit: 'Std.', price: p, amount: round2(q * p) });
       }
       if (g.holiday > 0) {
         const q = round2(g.holiday);
         const p = round2(g.rate * r.holiday_pct / 100);
-        lines.push({ text: `Feiertagszuschlag ${Number(r.holiday_pct)} % – ${g.object_name}`, qty: q, unit: 'Std.', price: p, amount: round2(q * p) });
+        lines.push({ text: `Feiertagszuschlag ${Number(r.holiday_pct)} % – ${g.title}`, qty: q, unit: 'Std.', price: p, amount: round2(q * p) });
       }
     }
   }
   const net = round2(lines.reduce((t, l) => t + l.amount, 0));
   const vat = round2(net * Number(r.vat_rate) / 100);
-  const confirmation = await db.one(
-    `SELECT confirmed_name, created_at FROM report_confirmations WHERE customer_id = $1 AND month = $2::date`, [customerId, `${month}-01`]);
-  return { customer, month, lines, net, vat_rate: Number(r.vat_rate), vat, gross: round2(net + vat), unpriced, running: running.n, confirmation, rules: r };
+  const confirmation = month ? await db.one(
+    `SELECT confirmed_name, created_at FROM report_confirmations WHERE customer_id = $1 AND month = $2::date`, [customerId, `${month}-01`]) : null;
+  return { customer, month, lines, net, vat_rate: Number(r.vat_rate), vat, gross: round2(net + vat), unpriced, running: running.n, confirmation, rules: r, first, last };
 }
 
 module.exports = { easter, holidays, holidaysBetween, splitShift, payroll, subcontractorStatement, invoiceDraft, rules, STATES, round2 };

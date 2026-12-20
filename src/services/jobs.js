@@ -134,7 +134,7 @@ async function checkQualifications(now = new Date()) {
 }
 
 async function enforceRetention(now = new Date()) {
-  const c = await db.one('SELECT retention_days FROM company WHERE id = 1');
+  const c = await db.one('SELECT retention_days, tracker_retention_days FROM company WHERE id = 1');
   if (!c) return null;
   const cutoff = new Date(now.getTime() - c.retention_days * 86400000);
   return db.tx(async (t) => {
@@ -143,11 +143,22 @@ async function enforceRetention(now = new Date()) {
     const scans = await t.query('DELETE FROM scans WHERE created_at < $1 AND shift_id IS NULL', [cutoff]);
     const alerts = await t.query('DELETE FROM alerts WHERE created_at < $1', [cutoff]);
     const planned = await t.query('DELETE FROM planned_shifts WHERE ends_at < $1', [cutoff]);
+    // GPS-Tracker-Positionen haben eine eigene, meist kürzere Frist
+    const tracker = await t.query('DELETE FROM tracker_positions WHERE recorded_at < $1',
+      [new Date(now.getTime() - Math.min(c.tracker_retention_days, c.retention_days) * 86400000)]);
     // Audit-Log wird länger aufbewahrt (Nachweis von Admin-Änderungen), standardmäßig 2 Jahre
     const auditDays = Math.max(c.retention_days, parseInt(process.env.AUDIT_RETENTION_DAYS || '730', 10));
     const audit = await t.query('DELETE FROM audit_log WHERE created_at < $1', [new Date(now.getTime() - auditDays * 86400000)]);
-    return { shifts: shifts.rowCount, scans: scans.rowCount, alerts: alerts.rowCount, planned: planned.rowCount, audit: audit.rowCount };
+    return { shifts: shifts.rowCount, scans: scans.rowCount, alerts: alerts.rowCount, planned: planned.rowCount, tracker: tracker.rowCount, audit: audit.rowCount };
   });
+}
+
+/** Rechnungsautomatik: Monatsrechnungen, Abrechnung je Veranstaltung, Zahlungserinnerungen. */
+async function billing() {
+  const invoicing = require('./invoicing');
+  await invoicing.runMonthly();
+  await invoicing.runPerEvent();
+  await invoicing.runReminders();
 }
 
 let timers = [];
@@ -157,6 +168,8 @@ function start() {
   timers.push(setInterval(safe(minute, 'Kontrollen'), 60 * 1000));
   timers.push(setInterval(safe(enforceRetention, 'Löschfrist'), 60 * 60 * 1000));
   timers.push(setInterval(safe(checkQualifications, 'Qualifikationen'), 60 * 60 * 1000));
+  timers.push(setInterval(safe(billing, 'Rechnungsautomatik'), 30 * 60 * 1000));
+  setTimeout(safe(billing, 'Rechnungsautomatik'), 20000);
   setTimeout(safe(checkQualifications, 'Qualifikationen'), 15000);
   setTimeout(safe(minute, 'Kontrollen'), 3000);
   setTimeout(safe(enforceRetention, 'Löschfrist'), 10000);

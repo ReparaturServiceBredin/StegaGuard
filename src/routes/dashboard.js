@@ -28,7 +28,9 @@ router.get('/dashboard/live', ADMIN, async (req, res) => {
             COALESCE(o.max_shift_hours, c.max_shift_hours) AS max_shift_hours, c.control_grace_minutes,
             ls.type AS last_type, ls.created_at AS last_at, ls.lat AS last_lat, ls.lng AS last_lng,
             ls.inside_geofence AS last_inside, ls.distance_m AS last_distance,
-            (SELECT count(*) FROM alerts a WHERE a.shift_id = s.id AND a.acknowledged_at IS NULL) AS open_alerts
+            (SELECT count(*) FROM alerts a WHERE a.shift_id = s.id AND a.acknowledged_at IS NULL) AS open_alerts,
+            tp.lat AS tracker_lat, tp.lng AS tracker_lng, tp.recorded_at AS tracker_at, tp.battery AS tracker_battery, tp.speed_kmh AS tracker_speed,
+            tp.device_name AS tracker_name
        FROM shifts s
        JOIN users u ON u.id = s.user_id
        LEFT JOIN subcontractors sub ON sub.id = s.subcontractor_id
@@ -36,6 +38,9 @@ router.get('/dashboard/live', ADMIN, async (req, res) => {
        JOIN branches b ON b.id = o.branch_id
        CROSS JOIN company c
        LEFT JOIN LATERAL (SELECT * FROM scans sc WHERE sc.shift_id = s.id ORDER BY sc.created_at DESC LIMIT 1) ls ON TRUE
+       LEFT JOIN LATERAL (SELECT p.lat, p.lng, p.recorded_at, p.battery, p.speed_kmh, d.name AS device_name FROM tracker_positions p
+                            JOIN tracker_devices d ON d.id = p.device_id
+                           WHERE p.shift_id = s.id ORDER BY p.recorded_at DESC LIMIT 1) tp ON TRUE
       WHERE s.ended_at IS NULL AND ${scope}
       ORDER BY s.started_at`,
     params
@@ -116,7 +121,8 @@ const SHIFT_SELECT = `
          (SELECT count(*) FROM scans sc WHERE sc.shift_id = s.id AND sc.type = 'control') AS control_count,
          (SELECT count(*) FROM scans sc WHERE sc.shift_id = s.id AND NOT sc.inside_geofence) AS outside_count,
          (SELECT count(*) FROM alerts a WHERE a.shift_id = s.id AND a.type = 'missed_control') AS missed_count,
-         (SELECT count(*) FROM alerts a WHERE a.shift_id = s.id AND a.type = 'missing_checkout') AS missing_checkout_count
+         (SELECT count(*) FROM alerts a WHERE a.shift_id = s.id AND a.type = 'missing_checkout') AS missing_checkout_count,
+         (SELECT count(*) FROM tracker_positions tp WHERE tp.shift_id = s.id) AS track_count
     FROM shifts s
     JOIN users u ON u.id = s.user_id
     LEFT JOIN subcontractors sub ON sub.id = s.subcontractor_id

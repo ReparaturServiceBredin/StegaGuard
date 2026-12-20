@@ -15,6 +15,7 @@ const mailer = require('../services/mailer');
 const { csv } = require('../services/csv');
 const { tablePdf } = require('../services/pdf');
 const { invoicePdf, timesheetPdf, monthName } = require('../services/invoice-pdf');
+const invoicing = require('../services/invoicing');
 const { fmtHours, fmtMoney, fmtDate } = require('../services/format');
 
 const router = express.Router();
@@ -116,18 +117,31 @@ router.get('/billing/subcontractors.csv', SUPER, async (req, res) => {
 
 router.get('/billing/customers', SUPER, async (req, res) => {
   const month = monthParam(req.query.month);
-  const customers = await db.many('SELECT id FROM customers ORDER BY name');
+  const customers = await db.many('SELECT id, invoice_mode, invoice_auto_send FROM customers ORDER BY name');
   const out = [];
   for (const c of customers) {
     const d = await payroll.invoiceDraft(c.id, month);
-    const inv = await db.one(`SELECT id, number, status, gross FROM invoices WHERE customer_id = $1 AND month = $2::date AND status <> 'cancelled'`, [c.id, `${month}-01`]);
+    const inv = await db.one(`SELECT id, number, status, gross FROM invoices WHERE customer_id = $1 AND month = $2::date AND order_id IS NULL AND status <> 'cancelled'`, [c.id, `${month}-01`]);
     const hours = d.lines.filter((l) => l.unit === 'Std.' && !/zuschlag/i.test(l.text)).reduce((s, l) => s + l.qty, 0);
     out.push({
       customer_id: c.id, name: d.customer.name, hours: payroll.round2(hours), net: d.net, gross: d.gross,
       lines: d.lines.length, unpriced: d.unpriced.length, running: d.running, confirmation: d.confirmation, invoice: inv,
+      invoice_mode: c.invoice_mode, invoice_auto_send: c.invoice_auto_send,
     });
   }
-  res.json({ month, finished: month < nowMonth(), rows: out });
+  // Veranstaltungen (Einzelabrechnung): alle mit Diensten, neueste zuerst
+  const events = await db.many(
+    `SELECT ord.id, ord.title, to_char(ord.valid_from, 'YYYY-MM-DD') AS valid_from, to_char(ord.valid_to, 'YYYY-MM-DD') AS valid_to,
+            c.id AS customer_id, c.name AS customer_name, c.invoice_mode,
+            (SELECT count(*) FROM planned_shifts p WHERE p.order_id = ord.id)::int AS planned,
+            (SELECT count(*) FROM planned_shifts p JOIN shifts s ON s.planned_shift_id = p.id WHERE p.order_id = ord.id AND s.ended_at IS NOT NULL)::int AS done,
+            (SELECT count(*) FROM planned_shifts p JOIN shifts s ON s.planned_shift_id = p.id WHERE p.order_id = ord.id AND s.ended_at IS NULL)::int AS running,
+            NOT EXISTS (SELECT 1 FROM planned_shifts p WHERE p.order_id = ord.id AND p.ends_at > now()) AS finished,
+            (SELECT json_build_object('id', i.id, 'number', i.number, 'status', i.status, 'gross', i.gross) FROM invoices i
+              WHERE i.order_id = ord.id AND i.status <> 'cancelled' LIMIT 1) AS invoice
+       FROM orders ord JOIN objects o ON o.id = ord.object_id LEFT JOIN customers c ON c.id = o.customer_id
+      WHERE ord.kind = 'event' ORDER BY ord.valid_from DESC LIMIT 50`);
+  res.json({ month, finished: month < nowMonth(), rows: out, events, mail: mailer.enabled() });
 });
 
 async function draftOr404(customerId, month) {
@@ -156,6 +170,21 @@ router.get('/billing/invoice-preview.pdf', SUPER, async (req, res) => {
 });
 
 router.post('/billing/invoices', SUPER, async (req, res) => {
+  const orderId = req.body.order_id ? v.int(req.body.order_id, 'Veranstaltung', { min: 1 }) : null;
+  const draft = v.bool(req.body.draft, false);
+  let inv;
+  if (orderId) {
+    const st = await db.one(`SELECT
+        (SELECT count(*) FROM planned_shifts p WHERE p.order_id = $1 AND p.ends_at > now())::int AS upcoming,
+        (SELECT count(*) FROM planned_shifts p JOIN shifts s ON s.planned_shift_id = p.id WHERE p.order_id = $1 AND s.ended_at IS NULL)::int AS running`, [orderId]);
+    const warnings = [];
+    if (st.upcoming) warnings.push(`Die Veranstaltung ist noch nicht vorbei (${st.upcoming} Schicht(en) stehen noch aus).`);
+    if (st.running) warnings.push(`${st.running} Dienst(e) laufen noch und sind nicht enthalten.`);
+    if (warnings.length && !v.bool(req.body.force)) throw conflict('Bitte Hinweise prüfen.', { code: 'warnings', warnings });
+    inv = await invoicing.create({ orderId, draft, userId: req.user.id });
+    await audit(req, draft ? 'invoice_draft' : 'invoice_create', 'invoice', inv.id, { nummer: inv.number, veranstaltung: inv.period_label, brutto: inv.gross, hinweise: warnings });
+    return res.status(201).json(inv);
+  }
   const customerId = v.int(req.body.customer_id, 'Kunde', { required: true, min: 1 });
   const month = monthParam(req.body.month);
   const d = await draftOr404(customerId, month);
@@ -168,27 +197,14 @@ router.post('/billing/invoices', SUPER, async (req, res) => {
   if (d.running) warnings.push(`${d.running} Dienst(e) laufen noch und sind nicht enthalten.`);
   if (d.unpriced.length) warnings.push(`${d.unpriced.length} Dienst(e) ohne Auftrag/Stundensatz sind nicht enthalten.`);
   if (warnings.length && !v.bool(req.body.force)) throw conflict('Bitte Hinweise prüfen.', { code: 'warnings', warnings });
-
-  const inv = await db.tx(async (t) => {
-    await t.query('SELECT pg_advisory_xact_lock(732001)');
-    const exists = (await t.query(`SELECT number FROM invoices WHERE customer_id = $1 AND month = $2::date AND status <> 'cancelled'`, [customerId, `${month}-01`])).rows[0];
-    if (exists) throw conflict(`Für diesen Kunden und Monat gibt es bereits die Rechnung ${exists.number}. Bitte zuerst stornieren.`);
-    const year = new Date().getFullYear();
-    const prefix = `${d.rules.invoice_prefix}-${year}-`;
-    const last = (await t.query(`SELECT max(substring(number from $2)::int) AS n FROM invoices WHERE number LIKE $1`, [`${prefix}%`, `^${prefix.replace(/[-]/g, '\\-')}(\\d+)$`])).rows[0];
-    const number = `${prefix}${String((last.n || 0) + 1).padStart(4, '0')}`;
-    return (await t.query(
-      `INSERT INTO invoices(number, customer_id, month, net, vat_rate, vat, gross, lines, customer_snapshot, company_snapshot, created_by, due_date)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, (now() AT TIME ZONE $13)::date + $12::int) RETURNING *`,
-      [number, customerId, `${month}-01`, d.net, d.vat_rate, d.vat, d.gross, JSON.stringify(d.lines), JSON.stringify(d.customer),
-        JSON.stringify(companySnapshot(d.rules)), req.user.id, d.rules.payment_days, config.timezone])).rows[0];
-  });
-  await audit(req, 'invoice_create', 'invoice', inv.id, { nummer: inv.number, kunde: d.customer.name, monat: month, brutto: inv.gross, hinweise: warnings });
+  inv = await invoicing.create({ customerId, month, draft, userId: req.user.id, d });
+  await audit(req, draft ? 'invoice_draft' : 'invoice_create', 'invoice', inv.id, { nummer: inv.number, kunde: d.customer.name, monat: month, brutto: inv.gross, hinweise: warnings });
   res.status(201).json(inv);
 });
 
 const INVOICE_LIST = `SELECT i.id, i.number, i.customer_id, to_char(i.month, 'YYYY-MM') AS month, i.status, i.net, i.vat, i.gross,
     i.created_at, i.due_date, i.paid_at, i.cancelled_at, i.cancel_reason, c.name AS customer_name,
+    i.order_id, i.period_label, i.auto_created, i.issued_at, i.sent_at, i.sent_to, i.reminder_count, i.last_reminder_at,
     (i.status = 'open' AND i.due_date < (now() AT TIME ZONE '${config.timezone.replace(/'/g, '')}')::date) AS overdue
   FROM invoices i JOIN customers c ON c.id = i.customer_id`;
 
@@ -196,22 +212,22 @@ router.get('/billing/invoices', SUPER, async (req, res) => {
   const params = [];
   const conds = [];
   if (req.query.month) { params.push(`${monthParam(req.query.month)}-01`); conds.push(`i.month = $${params.length}::date`); }
-  if (req.query.status) { params.push(v.oneOf(req.query.status, 'Status', ['open', 'paid', 'cancelled'])); conds.push(`i.status = $${params.length}`); }
+  if (req.query.status) { params.push(v.oneOf(req.query.status, 'Status', ['draft', 'open', 'paid', 'cancelled'])); conds.push(`i.status = $${params.length}`); }
   const rows = await db.many(`${INVOICE_LIST} ${conds.length ? `WHERE ${conds.join(' AND ')}` : ''} ORDER BY i.created_at DESC LIMIT 500`, params);
   const sum = (f) => payroll.round2(rows.filter(f).reduce((s, r) => s + Number(r.gross), 0));
-  res.json({ rows, totals: { open: sum((r) => r.status === 'open'), overdue: sum((r) => r.overdue), paid: sum((r) => r.status === 'paid') } });
+  res.json({ rows, totals: { draft: sum((r) => r.status === 'draft'), drafts: rows.filter((r) => r.status === 'draft').length, open: sum((r) => r.status === 'open'), overdue: sum((r) => r.overdue), paid: sum((r) => r.status === 'paid') } });
 });
 
 async function invoiceFor(user, id) {
   const inv = await db.one('SELECT i.*, to_char(i.month, \'YYYY-MM\') AS month FROM invoices i WHERE i.id = $1', [id]);
-  if (!inv || (user.role === 'customer' && inv.customer_id !== user.customer_id)) throw notFound('Rechnung nicht gefunden.');
+  if (!inv || (user.role === 'customer' && (inv.customer_id !== user.customer_id || inv.status === 'draft'))) throw notFound('Rechnung nicht gefunden.');
   inv.confirmation = await db.one('SELECT confirmed_name, created_at FROM report_confirmations WHERE customer_id = $1 AND month = $2::date', [inv.customer_id, `${inv.month}-01`]);
   return inv;
 }
 
 router.get('/billing/invoices/:id.pdf', requireRole('superadmin', 'customer'), async (req, res) => {
   const inv = await invoiceFor(req.user, idParam(req));
-  res.setHeader('Content-Disposition', `inline; filename="Rechnung-${inv.number}.pdf"`);
+  res.setHeader('Content-Disposition', `inline; filename="Rechnung-${inv.number || `Entwurf-${inv.id}`}.pdf"`);
   res.type('pdf').send(await invoicePdf(inv));
 });
 
@@ -219,14 +235,20 @@ router.post('/billing/invoices/:id/status', SUPER, async (req, res) => {
   const id = idParam(req);
   const status = v.oneOf(req.body.status, 'Status', ['open', 'paid'], { required: true });
   const row = await db.one(`UPDATE invoices SET status = $2, paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE NULL END
-    WHERE id = $1 AND status <> 'cancelled' RETURNING id, number, status`, [id, status]);
-  if (!row) throw notFound('Rechnung nicht gefunden oder storniert.');
+    WHERE id = $1 AND status IN ('open', 'paid') RETURNING id, number, status`, [id, status]);
+  if (!row) throw notFound('Rechnung nicht gefunden, storniert oder noch nicht freigegeben.');
   await audit(req, status === 'paid' ? 'invoice_paid' : 'invoice_reopen', 'invoice', id, { nummer: row.number });
   res.json(row);
 });
 
 router.post('/billing/invoices/:id/cancel', SUPER, async (req, res) => {
   const id = idParam(req);
+  const draftRow = await db.one(`DELETE FROM invoices WHERE id = $1 AND status = 'draft' RETURNING id, period_label, to_char(month, 'YYYY-MM') AS month`, [id]);
+  if (draftRow) {
+    // Entwurf hat keine Nummer – wird einfach verworfen
+    await audit(req, 'invoice_discard', 'invoice', id, { zeitraum: draftRow.period_label || draftRow.month });
+    return res.json({ ok: true, discarded: true });
+  }
   const reason = v.str(req.body.reason, 'Grund', { required: true, max: 300 });
   const row = await db.one(`UPDATE invoices SET status = 'cancelled', cancelled_at = now(), cancel_reason = $2
     WHERE id = $1 AND status <> 'cancelled' RETURNING id, number`, [id, reason]);
@@ -237,24 +259,82 @@ router.post('/billing/invoices/:id/cancel', SUPER, async (req, res) => {
 
 router.post('/billing/invoices/:id/send', SUPER, async (req, res) => {
   const inv = await invoiceFor(req.user, idParam(req));
-  if (inv.status === 'cancelled') throw bad('Eine stornierte Rechnung kann nicht versendet werden.');
-  const c = await db.one('SELECT COALESCE(report_email, email) AS email, contact_name FROM customers WHERE id = $1', [inv.customer_id]);
-  if (!c || !c.email) throw bad('Für diesen Kunden ist keine E-Mail-Adresse hinterlegt.');
-  const r = await mailer.send({
-    to: c.email,
-    subject: `Rechnung ${inv.number} – ${monthName(inv.month)}`,
-    text: `Guten Tag${c.contact_name ? ` ${c.contact_name}` : ''},\n\nanbei erhalten Sie unsere Rechnung ${inv.number} über ${fmtMoney(inv.gross)} für ${monthName(inv.month)}, zahlbar bis ${fmtDate(inv.due_date)}.\nDie Leistungsnachweise finden Sie im Kundenportal.\n\nMit freundlichen Grüßen\n${inv.company_snapshot.name || ''}`,
-    attachments: [{ filename: `Rechnung-${inv.number}.pdf`, content: await invoicePdf(inv) }],
-  });
-  if (!r.sent) throw bad(`E-Mail wurde nicht versendet: ${r.reason}`);
-  await audit(req, 'invoice_send', 'invoice', inv.id, { nummer: inv.number, an: c.email });
-  res.json({ ok: true, to: c.email });
+  const to = await invoicing.send(inv);
+  await audit(req, 'invoice_send', 'invoice', inv.id, { nummer: inv.number, an: to });
+  res.json({ ok: true, to });
+});
+
+/** Entwurf freigeben (Nummer vergeben) und auf Wunsch gleich versenden. */
+router.post('/billing/invoices/:id/issue', SUPER, async (req, res) => {
+  const inv = await invoicing.issue(idParam(req));
+  await audit(req, 'invoice_issue', 'invoice', inv.id, { nummer: inv.number, brutto: inv.gross });
+  let sent = null;
+  let sendError = null;
+  if (v.bool(req.body.send)) {
+    try { sent = await invoicing.send(inv); await audit(req, 'invoice_send', 'invoice', inv.id, { nummer: inv.number, an: sent }); } catch (e) { sendError = e.message; }
+  }
+  res.json({ ...inv, sent_to: sent, send_error: sendError });
+});
+
+/** Alle Entwürfe auf einmal freigeben (und versenden). */
+router.post('/billing/invoices/issue-all', SUPER, async (req, res) => {
+  const ids = (await db.many(`SELECT id FROM invoices WHERE status = 'draft' ORDER BY created_at, id`)).map((r) => r.id);
+  const doSend = v.bool(req.body.send);
+  const result = { issued: 0, sent: 0, errors: [] };
+  for (const id of ids) {
+    const inv = await invoicing.issue(id);
+    result.issued++;
+    await audit(req, 'invoice_issue', 'invoice', inv.id, { nummer: inv.number, brutto: inv.gross, sammelfreigabe: true });
+    if (doSend) {
+      try { const to = await invoicing.send(inv); result.sent++; await audit(req, 'invoice_send', 'invoice', inv.id, { nummer: inv.number, an: to }); } catch (e) { result.errors.push(`${inv.number}: ${e.message}`); }
+    }
+  }
+  res.json(result);
+});
+
+router.post('/billing/invoices/:id/remind', SUPER, async (req, res) => {
+  const inv = await invoiceFor(req.user, idParam(req));
+  const to = await invoicing.remind(inv);
+  await audit(req, 'invoice_reminder', 'invoice', inv.id, { nummer: inv.number, an: to, erinnerung: inv.reminder_count + 1 });
+  res.json({ ok: true, to });
+});
+
+/** Automatik-Einstellungen eines Kunden. */
+router.put('/billing/customers/:id/mode', SUPER, async (req, res) => {
+  const id = idParam(req);
+  const mode = v.oneOf(req.body.invoice_mode, 'Abrechnung', ['manual', 'monthly', 'per_event'], { required: true });
+  const autoSend = v.bool(req.body.invoice_auto_send, false);
+  const row = await db.one('UPDATE customers SET invoice_mode = $2, invoice_auto_send = $3 WHERE id = $1 RETURNING id, name', [id, mode, autoSend]);
+  if (!row) throw notFound('Kunde nicht gefunden.');
+  await audit(req, 'update', 'customer', id, { invoice_mode: mode, invoice_auto_send: autoSend });
+  res.json({ ok: true });
+});
+
+/** Automatik sofort laufen lassen (statt auf den stündlichen Job zu warten). */
+router.post('/billing/auto-run', SUPER, async (req, res) => {
+  const monthly = await invoicing.runMonthly();
+  const events = await invoicing.runPerEvent();
+  const reminders = await invoicing.runReminders();
+  await audit(req, 'invoice_auto_run', 'invoice', null, { monatlich: monthly.length, veranstaltungen: events.length, erinnerungen: reminders.length });
+  res.json({ monthly: monthly.length, events: events.length, reminders: reminders.length });
+});
+
+/** DATEV-Buchungsstapel (Rechnungsausgang) für den Steuerberater. */
+router.get('/billing/datev.csv', SUPER, async (req, res) => {
+  const month = monthParam(req.query.month);
+  const from = `${month}-01`;
+  const [y, m] = month.split('-').map(Number);
+  const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const { content, count } = await invoicing.datevExport(from, to);
+  await audit(req, 'export', 'datev', null, { monat: month, rechnungen: count });
+  attach(res, `EXTF_Buchungsstapel_Rechnungsausgang_${month}.csv`);
+  res.type('text/csv; charset=windows-1252').send(Buffer.from(content, 'latin1'));
 });
 
 /* ===================== Kunde & Mitarbeiter ===================== */
 
 router.get('/portal/invoices', requireRole('customer'), async (req, res) => {
-  res.json(await db.many(`${INVOICE_LIST} WHERE i.customer_id = $1 AND i.status <> 'cancelled' ORDER BY i.created_at DESC`, [req.user.customer_id]));
+  res.json(await db.many(`${INVOICE_LIST} WHERE i.customer_id = $1 AND i.status IN ('open', 'paid') ORDER BY i.created_at DESC`, [req.user.customer_id]));
 });
 
 /** Eigene Monatsstunden (Mitarbeiter) – Aufteilung nach Nacht/Sonntag/Feiertag, ohne Lohnangaben. */

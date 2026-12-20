@@ -18,9 +18,9 @@ const MAX_PHOTO_BYTES = 1.5 * 1024 * 1024;
 
 router.get('/my/plan', EMP, async (req, res) => {
   const rows = await db.many(
-    `SELECT p.id, p.starts_at, p.ends_at, p.note, o.name AS object_name, o.address AS object_address, ord.title AS order_title,
+    `SELECT p.id, p.starts_at, p.ends_at, p.note, o.name AS object_name, o.address AS object_address, concat_ws(': ', ord.title, pos.title) AS order_title,
             s.id AS shift_id, s.started_at AS actual_started_at, s.ended_at AS actual_ended_at
-       FROM planned_shifts p JOIN objects o ON o.id = p.object_id LEFT JOIN orders ord ON ord.id = p.order_id
+       FROM planned_shifts p JOIN objects o ON o.id = p.object_id LEFT JOIN orders ord ON ord.id = p.order_id LEFT JOIN order_positions pos ON pos.id = p.position_id
        LEFT JOIN shifts s ON s.planned_shift_id = p.id
       WHERE p.user_id = $1 AND p.ends_at > now() - interval '2 days' AND p.starts_at < now() + interval '21 days'
       ORDER BY p.starts_at`, [req.user.id]);

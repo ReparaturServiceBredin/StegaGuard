@@ -55,6 +55,30 @@ router.put('/settings', SUPER, async (req, res) => {
   const old = await db.one('SELECT * FROM company WHERE id = 1');
   const privacyText = v.str(b.privacy_text, 'Datenschutzhinweis', { required: true, max: 10000 });
   const textChanged = privacyText !== old.privacy_text;
+  const digits = (x, label, dflt, max) => {
+    if (x === undefined) return dflt;
+    const t = v.str(x, label, { max });
+    if (t && !/^\d+$/.test(t)) throw bad(`${label}: nur Ziffern.`);
+    return t;
+  };
+  const intOr = (x, label, dflt, min, max) => (x === undefined ? dflt : v.int(x, label, { required: true, min, max }));
+  await db.query(
+    `UPDATE company SET proxy_scan_enabled = $1, reminders_enabled = $2, reminder_after_days = $3, reminder_max = $4,
+       datev_consultant_no = $5, datev_client_no = $6, datev_revenue_account = $7, datev_debitor_start = $8, auto_invoice_day = $9,
+       tracker_enabled = $10, tracker_retention_days = $11 WHERE id = 1`,
+    [
+      v.bool(b.proxy_scan_enabled, old.proxy_scan_enabled),
+      v.bool(b.reminders_enabled, old.reminders_enabled),
+      intOr(b.reminder_after_days, 'Erinnerung nach Tagen', old.reminder_after_days, 1, 60),
+      intOr(b.reminder_max, 'Max. Erinnerungen', old.reminder_max, 0, 5),
+      digits(b.datev_consultant_no, 'DATEV-Beraternummer', old.datev_consultant_no, 7),
+      digits(b.datev_client_no, 'DATEV-Mandantennummer', old.datev_client_no, 5),
+      digits(b.datev_revenue_account, 'Erlöskonto', old.datev_revenue_account, 8) || '8400',
+      intOr(b.datev_debitor_start, 'Debitoren ab', old.datev_debitor_start, 10000, 99999999),
+      intOr(b.auto_invoice_day, 'Rechnungslauf am', old.auto_invoice_day, 1, 28),
+      v.bool(b.tracker_enabled, old.tracker_enabled),
+      intOr(b.tracker_retention_days, 'Aufbewahrung Trackerdaten', old.tracker_retention_days, 1, 365),
+    ]);
   const row = await db.one(
     `UPDATE company SET name = $1, address = $2, retention_days = $3, geofence_mode = $4, max_shift_hours = $5,
        control_grace_minutes = $6, privacy_text = $7, privacy_version = privacy_version + $8, updated_at = now(),

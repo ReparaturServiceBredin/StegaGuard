@@ -35,6 +35,16 @@ export function accountView(root, me) {
         </dl>
       </div>
       ${me.role === 'employee' ? html`<div class="card" id="myquals"><h3>🪪 Meine Nachweise</h3><div class="loading"><div class="spinner"></div></div></div>` : ''}
+      ${me.role === 'employee' ? html`<div class="card">
+        <h3>🔢 Stempel-PIN ${me.hasPin ? html`<span class="badge green">eingerichtet</span>` : html`<span class="badge orange">fehlt</span>`}</h3>
+        <p class="small">Falls Ihr Handy einmal nicht geht (Akku leer, defekt): Mit Benutzername + PIN können Sie über das Handy eines Kollegen
+          oder ein Filial-Tablet stempeln. Die PIN niemandem verraten.</p>
+        <form id="pinf">
+          <label>Neue PIN (4–6 Ziffern)<input type="password" name="pin" inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6" autocomplete="off" required></label>
+          <label>Ihr Passwort zur Bestätigung<input type="password" name="password" autocomplete="current-password" required></label>
+          <button class="btn" type="submit">${me.hasPin ? 'PIN ändern' : 'PIN festlegen'}</button>
+        </form>
+      </div>` : ''}
       ${!standalone ? html`<div class="card">
         <h3>📲 Als App installieren</h3>
         ${ios ? html`<p>Safari: Teilen-Symbol <b>□↑</b> antippen → <b>„Zum Home-Bildschirm“</b>.</p>`
@@ -59,6 +69,15 @@ export function accountView(root, me) {
     installPrompt.prompt();
     installPrompt = null;
   };
+  const pf = root.querySelector('#pinf');
+  if (pf) pf.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await submitting(pf.querySelector('button'), () => post('/my/pin', formData(pf))).then(() => {
+      toast('Stempel-PIN gespeichert.', 'success');
+      me.hasPin = true;
+      pf.reset();
+    }).catch(() => {});
+  });
   const f = root.querySelector('#pw');
   f.addEventListener('submit', async (e) => {
     e.preventDefault();

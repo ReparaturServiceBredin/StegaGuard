@@ -8,14 +8,14 @@ const v = require('../services/validate');
 const { requireRole } = require('../middleware/auth');
 const { bad, forbidden, notFound } = require('../services/errors');
 const { audit, clean } = require('../services/audit');
-const { objectScope, userScope } = require('../services/scope');
+const { objectScope, userScope, ownsUser } = require('../services/scope');
 const qr = require('../services/qr');
 const pdf = require('../services/pdf');
 const payroll = require('../services/payroll');
 
 const router = express.Router();
 const SUPER = requireRole('superadmin');
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole('superadmin', 'sub_admin', 'branch_admin');
 
 const idParam = (req, name = 'id') => v.int(req.params[name], 'ID', { required: true, min: 1 });
 
@@ -430,9 +430,10 @@ router.delete('/subcontractors/:id', SUPER, async (req, res) => {
 router.get('/users', ADMIN, async (req, res) => {
   const params = [];
   let where = userScope(req.user, params, 'u');
-  if (req.user.role === 'sub_admin') where += ` AND u.role = 'employee'`;
+  if (req.user.role !== 'superadmin') where += ` AND u.role = 'employee'`;
   res.json(await db.many(
-    `SELECT u.id, u.username, u.display_name, u.role, u.subcontractor_id, u.customer_id, u.personnel_no, u.phone, u.active,
+    `SELECT u.id, u.username, u.display_name, u.role, u.subcontractor_id, u.customer_id, u.branch_id, u.personnel_no, u.phone, u.active,
+            (SELECT name FROM branches br WHERE br.id = u.branch_id) AS branch_name, (u.pin_hash IS NOT NULL) AS has_pin,
             u.must_change_password, u.privacy_accepted_at, u.last_login_at, u.created_at, s.name AS subcontractor_name,
             (SELECT name FROM customers cu WHERE cu.id = u.customer_id) AS customer_name,
             (SELECT o.name FROM shifts sh JOIN objects o ON o.id = sh.object_id WHERE sh.user_id = u.id AND sh.ended_at IS NULL LIMIT 1) AS on_duty_at
@@ -446,34 +447,38 @@ router.get('/users', ADMIN, async (req, res) => {
 async function manageableUser(req, id) {
   const u = await db.one('SELECT * FROM users WHERE id = $1', [id]);
   if (!u) throw notFound('Benutzer nicht gefunden.');
-  if (req.user.role === 'sub_admin' && (u.subcontractor_id !== req.user.subcontractor_id || u.role !== 'employee')) {
+  if (req.user.role !== 'superadmin' && (!ownsUser(req.user, u) || u.role !== 'employee')) {
     throw notFound('Benutzer nicht gefunden.');
   }
   return u;
 }
 
 function userRoleAndSub(req, b) {
-  if (req.user.role === 'sub_admin') return { role: 'employee', subcontractor_id: req.user.subcontractor_id, customer_id: null };
-  const role = v.oneOf(b.role, 'Rolle', ['superadmin', 'sub_admin', 'employee', 'customer'], { required: true });
+  if (req.user.role === 'sub_admin') return { role: 'employee', subcontractor_id: req.user.subcontractor_id, customer_id: null, branch_id: null };
+  if (req.user.role === 'branch_admin') return { role: 'employee', subcontractor_id: null, customer_id: null, branch_id: req.user.branch_id };
+  const role = v.oneOf(b.role, 'Rolle', ['superadmin', 'sub_admin', 'branch_admin', 'employee', 'customer'], { required: true });
   let sub = v.int(b.subcontractor_id, 'Subunternehmer', { min: 1 });
   let customer = v.int(b.customer_id, 'Kunde', { min: 1 });
-  if (role === 'superadmin' || role === 'customer') sub = null;
+  let branch = v.int(b.branch_id, 'Filiale', { min: 1 });
+  if (['superadmin', 'customer', 'branch_admin'].includes(role)) sub = null;
   if (role !== 'customer') customer = null;
+  if (!['employee', 'branch_admin'].includes(role) || sub) branch = null;
   if (role === 'sub_admin' && !sub) throw bad('Für einen Subunternehmer-Admin muss ein Subunternehmer gewählt werden.');
   if (role === 'customer' && !customer) throw bad('Für einen Kundenzugang muss ein Kunde gewählt werden.');
-  return { role, subcontractor_id: sub, customer_id: customer };
+  if (role === 'branch_admin' && !branch) throw bad('Für einen Filialleiter muss eine Filiale gewählt werden.');
+  return { role, subcontractor_id: sub, customer_id: customer, branch_id: branch };
 }
 
 router.post('/users', ADMIN, async (req, res) => {
   const b = req.body;
-  const { role, subcontractor_id, customer_id } = userRoleAndSub(req, b);
+  const { role, subcontractor_id, customer_id, branch_id } = userRoleAndSub(req, b);
   const username = v.username(b.username);
   const pw = v.password(b.password);
   const row = await db.one(
-    `INSERT INTO users(username, password_hash, display_name, role, subcontractor_id, personnel_no, phone, active, must_change_password, customer_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, username, display_name, role, subcontractor_id, customer_id, personnel_no, active`,
+    `INSERT INTO users(username, password_hash, display_name, role, subcontractor_id, personnel_no, phone, active, must_change_password, customer_id, branch_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, username, display_name, role, subcontractor_id, customer_id, branch_id, personnel_no, active`,
     [username, await bcrypt.hash(pw, 12), v.str(b.display_name, 'Name', { required: true, max: 120 }), role, subcontractor_id,
-      v.str(b.personnel_no, 'Personalnummer', { max: 50 }), v.str(b.phone, 'Telefon', { max: 50 }), v.bool(b.active, true), v.bool(b.must_change_password, true), customer_id]
+      v.str(b.personnel_no, 'Personalnummer', { max: 50 }), v.str(b.phone, 'Telefon', { max: 50 }), v.bool(b.active, true), v.bool(b.must_change_password, true), customer_id, branch_id]
   );
   await audit(req, 'create', 'user', row.id, row);
   res.status(201).json(row);
@@ -483,17 +488,17 @@ router.put('/users/:id', ADMIN, async (req, res) => {
   const id = idParam(req);
   const old = await manageableUser(req, id);
   const b = req.body;
-  const { role, subcontractor_id, customer_id } = userRoleAndSub(req, b);
+  const { role, subcontractor_id, customer_id, branch_id } = userRoleAndSub(req, b);
   const active = v.bool(b.active, true);
   if (id === req.user.id && (!active || role !== old.role)) throw bad('Sie können Ihr eigenes Konto nicht sperren oder Ihre eigene Rolle ändern.');
   const lockChanged = old.active !== active;
   const row = await db.one(
     `UPDATE users SET username=$1, display_name=$2, role=$3, subcontractor_id=$4, personnel_no=$5, phone=$6, active=$7,
-       token_version = token_version + $8, customer_id = $10 WHERE id=$9
-     RETURNING id, username, display_name, role, subcontractor_id, customer_id, personnel_no, phone, active`,
+       token_version = token_version + $8, customer_id = $10, branch_id = $11 WHERE id=$9
+     RETURNING id, username, display_name, role, subcontractor_id, customer_id, branch_id, personnel_no, phone, active`,
     [v.username(b.username), v.str(b.display_name, 'Name', { required: true, max: 120 }), role, subcontractor_id,
       v.str(b.personnel_no, 'Personalnummer', { max: 50 }), v.str(b.phone, 'Telefon', { max: 50 }), active,
-      lockChanged || role !== old.role ? 1 : 0, id, customer_id]
+      lockChanged || role !== old.role || branch_id !== old.branch_id ? 1 : 0, id, customer_id, branch_id]
   );
   const changes = {};
   for (const k of Object.keys(row)) if (String(old[k]) !== String(row[k])) changes[k] = { alt: old[k], neu: row[k] };

@@ -7,14 +7,14 @@ const v = require('../services/validate');
 const { requireRole } = require('../middleware/auth');
 const { bad, notFound, conflict, forbidden } = require('../services/errors');
 const { audit } = require('../services/audit');
-const { objectScope, SUB_OBJECTS_SQL } = require('../services/scope');
+const { objectScope, userScope, ownsUser, SUB_OBJECTS_SQL } = require('../services/scope');
 const plan = require('../services/plan');
 const quals = require('../services/quals');
 const payroll = require('../services/payroll');
 
 const router = express.Router();
 const SUPER = requireRole('superadmin');
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole('superadmin', 'sub_admin', 'branch_admin');
 const idParam = (req) => v.int(req.params.id, 'ID', { required: true, min: 1 });
 
 const diff = (old, neu) => {
@@ -188,19 +188,20 @@ async function planObjects(user) {
 /** Mitarbeiter, die der Admin einplanen darf (Sub-Admins: nur eigene). */
 async function assignableUsers(user) {
   const params = [];
-  let where = `u.role = 'employee' AND u.active`;
-  if (user.role === 'sub_admin') { params.push(user.subcontractor_id); where += ` AND u.subcontractor_id = $1`; }
+  const where = `u.role = 'employee' AND u.active AND ${userScope(user, params, 'u')}`;
   return db.many(`SELECT u.id, u.display_name, u.personnel_no, u.subcontractor_id, s.name AS subcontractor_name
     FROM users u LEFT JOIN subcontractors s ON s.id = u.subcontractor_id WHERE ${where} ORDER BY s.name NULLS FIRST, u.display_name`, params);
 }
 
 const PLAN_SELECT = `
   SELECT p.id, p.order_id, p.object_id, p.user_id, p.starts_at, p.ends_at, p.note,
-         o.name AS object_name, ord.title AS order_title, u.display_name, u.subcontractor_id, sub.name AS subcontractor_name,
+         o.name AS object_name, ord.title AS order_title, u.display_name, u.subcontractor_id, u.branch_id AS user_branch_id, sub.name AS subcontractor_name,
+         p.position_id, pos.title AS position_title,
          s.id AS shift_id, s.started_at AS actual_started_at, s.ended_at AS actual_ended_at
     FROM planned_shifts p
     JOIN objects o ON o.id = p.object_id
     LEFT JOIN orders ord ON ord.id = p.order_id
+    LEFT JOIN order_positions pos ON pos.id = p.position_id
     LEFT JOIN users u ON u.id = p.user_id
     LEFT JOIN subcontractors sub ON sub.id = u.subcontractor_id
     LEFT JOIN shifts s ON s.planned_shift_id = p.id`;
@@ -225,8 +226,9 @@ router.get('/plan', ADMIN, async (req, res) => {
   const shifts = await withStatus(rows);
   for (const s of shifts) {
     // Sub-Admins dürfen nur freie oder eigene Schichten besetzen
-    s.can_assign = req.user.role === 'superadmin' || !s.user_id || s.subcontractor_id === req.user.subcontractor_id;
-    if (req.user.role === 'sub_admin' && s.user_id && s.subcontractor_id !== req.user.subcontractor_id) {
+    const own = ownsUser(req.user, { subcontractor_id: s.subcontractor_id, branch_id: s.user_branch_id });
+    s.can_assign = req.user.role === 'superadmin' || !s.user_id || own;
+    if (req.user.role !== 'superadmin' && s.user_id && !own) {
       s.display_name = 'anderes Personal';
     }
   }
@@ -251,7 +253,7 @@ router.get('/plan', ADMIN, async (req, res) => {
 
 /** Darf der Mitarbeiter am Objekt eingesetzt werden (Subunternehmer-Zuordnung)? */
 async function userAllowedAtObject(q, userId, objectId) {
-  const u = (await q.query(`SELECT id, role, subcontractor_id, display_name FROM users WHERE id = $1`, [userId])).rows[0];
+  const u = (await q.query(`SELECT id, role, subcontractor_id, branch_id, display_name FROM users WHERE id = $1`, [userId])).rows[0];
   if (!u || u.role !== 'employee') throw bad('Nur Mitarbeiter können eingeplant werden.');
   if (!u.subcontractor_id) return u;
   const ok = (await q.query(`SELECT 1 WHERE $2::int IN ${SUB_OBJECTS_SQL('$1')}`, [u.subcontractor_id, objectId])).rows[0];
@@ -262,7 +264,7 @@ async function userAllowedAtObject(q, userId, objectId) {
 async function assignChecks(q, req, { userId, objectId, startsAt, endsAt, excludeId }) {
   if (!userId) return [];
   const u = await userAllowedAtObject(q, userId, objectId);
-  if (req.user.role === 'sub_admin' && u.subcontractor_id !== req.user.subcontractor_id) throw forbidden('Sie können nur eigene Mitarbeiter einplanen.');
+  if (!ownsUser(req.user, u)) throw forbidden('Sie können nur eigene Mitarbeiter einplanen.');
   // Fehlende oder abgelaufene Pflichtnachweise blockieren die Einplanung (nicht übergehbar)
   const issues = await quals.issuesFor(q, userId, objectId, startsAt);
   if (issues.length) throw conflict(`${u.display_name} darf hier nicht eingesetzt werden: ${issues.join(' ')}`, { code: 'qualification', issues });
@@ -300,7 +302,7 @@ router.put('/plan/:id', ADMIN, async (req, res) => {
   const scope = objectScope(req.user, params, 'o');
   if (!(await db.one(`SELECT 1 FROM objects o WHERE o.id = $1 AND ${scope}`, params))) throw notFound('Schicht nicht gefunden.');
   const isSuper = req.user.role === 'superadmin';
-  if (!isSuper && old.user_id && old.subcontractor_id !== req.user.subcontractor_id) throw forbidden('Diese Schicht ist anderem Personal zugeordnet.');
+  if (!isSuper && old.user_id && !ownsUser(req.user, { subcontractor_id: old.subcontractor_id, branch_id: old.user_branch_id })) throw forbidden('Diese Schicht ist anderem Personal zugeordnet.');
   // Zeiten einer bereits angetretenen Schicht bleiben als Soll erhalten – dann nur Notiz änderbar
   const userId = b.user_id === null || b.user_id === '' ? null : v.int(b.user_id, 'Mitarbeiter', { min: 1 });
   if (old.shift_id && userId !== old.user_id) throw bad('Diese Schicht wurde bereits angetreten. Die Zuweisung kann nicht mehr geändert werden.');

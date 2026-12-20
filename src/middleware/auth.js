@@ -25,7 +25,8 @@ function clear(res) {
 
 const USER_COLUMNS = `u.id, u.username, u.display_name, u.role, u.subcontractor_id, u.active, u.token_version,
   u.must_change_password, u.privacy_accepted_at, u.privacy_version, u.personnel_no, s.name AS subcontractor_name, s.active AS subcontractor_active,
-  u.customer_id, cu.name AS customer_name, cu.active AS customer_active`;
+  u.customer_id, cu.name AS customer_name, cu.active AS customer_active,
+  u.branch_id, (SELECT name FROM branches WHERE id = u.branch_id) AS branch_name, (u.pin_hash IS NOT NULL) AS has_pin`;
 
 async function loadUser(id) {
   return db.one(`SELECT ${USER_COLUMNS} FROM users u LEFT JOIN subcontractors s ON s.id = u.subcontractor_id

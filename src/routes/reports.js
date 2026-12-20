@@ -13,7 +13,7 @@ const { audit } = require('../services/audit');
 
 const { csv } = require('../services/csv');
 const router = express.Router();
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole('superadmin', 'sub_admin', 'branch_admin');
 
 const GROUPS = {
   user: { key: 'u.id', label: "u.display_name || COALESCE(' (' || u.personnel_no || ')', '')", title: 'Mitarbeiter' },

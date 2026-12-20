@@ -30,6 +30,9 @@ function shiftFilter(user, q, params = []) {
   if (user.role === 'sub_admin') {
     params.push(user.subcontractor_id);
     conds.push(`s.subcontractor_id = $${params.length}`);
+  } else if (user.role === 'branch_admin') {
+    params.push(user.branch_id);
+    conds.push(`(o.branch_id = $${params.length} OR (u.branch_id = $${params.length} AND u.subcontractor_id IS NULL))`);
   } else if (user.role === 'customer') {
     params.push(user.customer_id);
     conds.push(`o.customer_id = $${params.length}`);

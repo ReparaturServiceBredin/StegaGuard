@@ -74,6 +74,9 @@ router.get('/me', requireAuth, async (req, res) => {
     companyName: c.name,
     customerId: u.customer_id,
     customerName: u.customer_name,
+    branchId: u.branch_id,
+    branchName: u.branch_name,
+    hasPin: !!u.has_pin,
     emergencyPhone: c.emergency_phone,
     demoMode: config.demoMode,
   });

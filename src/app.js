@@ -62,6 +62,7 @@ function createApp() {
   api.use(require('./routes/staff'));
   api.use(require('./routes/billing'));
   api.use(require('./routes/selfservice'));
+  api.use(require('./routes/emergency'));
   api.use((req, res, next) => next(new HttpError(404, 'API-Endpunkt nicht gefunden.')));
   app.use('/api', api);
 

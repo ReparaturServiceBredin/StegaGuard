@@ -45,7 +45,7 @@ async function loadShiftData(shiftId) {
   if (!s) return null;
   const order = await orderForShift(db, s);
   const scans = await db.many(
-    `SELECT sc.type, sc.created_at, sc.distance_m, sc.inside_geofence, cp.name AS checkpoint_name
+    `SELECT sc.type, sc.created_at, sc.distance_m, sc.inside_geofence, sc.source, cp.name AS checkpoint_name
        FROM scans sc LEFT JOIN checkpoints cp ON cp.id = sc.checkpoint_id WHERE sc.shift_id = $1 ORDER BY sc.created_at`, [shiftId]);
   const missed = await db.many(`SELECT due_at, message FROM alerts WHERE shift_id = $1 AND type = 'missed_control' ORDER BY due_at`, [shiftId]);
   const incidents = await db.many(
@@ -144,7 +144,9 @@ async function shiftReportPdf(shiftId) {
   const notes = [];
   if (lateMin != null && lateMin > 10) notes.push(`Dienstbeginn ${lateMin} Min. nach Soll`);
   if (earlyMin != null && earlyMin > 15) notes.push(`Dienstende ${earlyMin} Min. vor Soll`);
-  if (s.corrected) notes.push(`Zeiten nachträglich durch die Einsatzleitung korrigiert${s.note ? `: ${s.note}` : ''}`);
+  if (s.manual) notes.push(`Dienst ohne Scan von der Leitstelle nachgetragen: ${s.manual_reason}`);
+  else if (s.corrected) notes.push(`Zeiten nachträglich durch die Einsatzleitung korrigiert${s.note ? `: ${s.note}` : ''}`);
+  if (scans.some((x) => x.source && x.source !== 'app')) notes.push('Mindestens ein Scan erfolgte mit PIN über ein Ersatzgerät (Kollegen-Handy/Stempel-Terminal)');
   if (notes.length) doc.font('Helvetica').fontSize(8.5).fillColor(RED).text(notes.join('  ·  '), 40, doc.y + 2, { width: W - 80 });
 
   if (order && order.scope) {
@@ -157,7 +159,7 @@ async function shiftReportPdf(shiftId) {
   section(doc, `Kontrollgänge (${controls.length} durchgeführt${missed.length ? `, ${missed.length} verpasst` : ''})`);
   doc.font('Helvetica').fontSize(8.5);
   const timeline = [
-    ...scans.map((x) => ({ at: x.created_at, text: x.type === 'check_in' ? 'Dienstbeginn (QR + GPS)' : x.type === 'check_out' ? 'Dienstende (QR + GPS)' : `Kontrollscan${x.checkpoint_name ? ` – ${x.checkpoint_name}` : ''}`, warn: !x.inside_geofence ? `außerhalb Radius (${x.distance_m} m)` : null })),
+    ...scans.map((x) => ({ at: x.created_at, text: (x.type === 'check_in' ? 'Dienstbeginn (QR + GPS)' : x.type === 'check_out' ? 'Dienstende (QR + GPS)' : `Kontrollscan${x.checkpoint_name ? ` – ${x.checkpoint_name}` : ''}`) + (x.source && x.source !== 'app' ? ' – Ersatzgerät/PIN' : ''), warn: !x.inside_geofence ? `außerhalb Radius (${x.distance_m} m)` : null })),
     ...missed.map((m) => ({ at: m.due_at, text: 'Kontrollgang nicht durchgeführt', warn: 'verpasst', red: true })),
   ].sort((a, b) => new Date(a.at) - new Date(b.at));
   const cols = 3;

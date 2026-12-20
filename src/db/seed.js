@@ -11,7 +11,7 @@ const db = require('./index');
 const { createToken } = require('../services/qr');
 const { distanceMeters } = require('../services/geo');
 const { PRIVACY_TEXT } = require('./defaults');
-const { DEMO_PASSWORD } = require('./demo-logins');
+const { DEMO_PASSWORD, DEMO_PIN } = require('./demo-logins');
 const config = require('../config');
 
 // Deterministischer Zufall, damit die Demo reproduzierbar ist
@@ -147,6 +147,8 @@ async function seed({ log = console.log, now = new Date() } = {}) {
     await mkUser('nordwacht', 'Peter Krüger', 'sub_admin', subNW.id, null);
     await mkUser('neckarsec', 'Sandra Lehmann', 'sub_admin', subNS.id, null);
     await mkUser('kunde.mueller', 'Thomas Müller', 'customer', null, null, customers.lager.id);
+    const branchLead = await mkUser('filiale.hn', 'Claudia Weber', 'employee', null, null);
+    await t.query(`UPDATE users SET role = 'branch_admin', branch_id = $2, privacy_accepted_at = NULL, privacy_version = NULL WHERE id = $1`, [branchLead, brHN.id]);
     const U = {
       schneider: await mkUser('m.schneider', 'Markus Schneider', 'employee', null, 'HF-001'),
       fischer: await mkUser('a.fischer', 'Anna Fischer', 'employee', null, 'HF-002'),
@@ -157,6 +159,10 @@ async function seed({ log = console.log, now = new Date() } = {}) {
       wagner: await mkUser('l.wagner', 'Lukas Wagner', 'employee', subNS.id, 'NS-201'),
       richter: await mkUser('d.richter', 'Daniel Richter', 'employee', subNS.id, 'NS-202'),
     };
+    // Stammfilialen des eigenen Personals und Demo-Stempel-PIN (für Notfall-Stempeln)
+    await t.query('UPDATE users SET branch_id = $1 WHERE id = ANY($2::int[])', [brHN.id, [U.schneider, U.fischer]]);
+    await t.query('UPDATE users SET branch_id = $1 WHERE id = ANY($2::int[])', [brNSU.id, [U.becker, U.hoffmann]]);
+    await t.query(`UPDATE users SET pin_hash = $1 WHERE role = 'employee' AND id <> $2`, [await bcrypt.hash(DEMO_PIN, 10), U.wagner]);
     const subOf = { [U.yilmaz]: subNW.id, [U.koch]: subNW.id, [U.wagner]: subNS.id, [U.richter]: subNS.id };
     const uaOf = {};
     Object.values(U).forEach((id, i) => { uaOf[id] = UAS[i % UAS.length]; });

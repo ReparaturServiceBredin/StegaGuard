@@ -168,7 +168,7 @@ export const ALERT_TYPES = {
   absence: 'Abwesenheit',
 };
 export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue' };
-export const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
+export const ROLES = { superadmin: 'Superadmin', branch_admin: 'Filialleiter', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 export const SEVERITY = { info: ['Info', 'gray'], important: ['Wichtig', 'orange'], critical: ['Kritisch', 'red'] };
 export const PLAN_STATUS = {
   planned: ['geplant', 'blue'], open: ['offen', 'orange'], running: ['läuft', 'green'], done: ['erledigt', 'gray'],

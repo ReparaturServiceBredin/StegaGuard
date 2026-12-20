@@ -133,37 +133,41 @@ async function resolveCode(user, code, client) {
   return row;
 }
 
-router.post('/scan', EMP, async (req, res) => {
-  const pv = await db.one('SELECT privacy_version FROM company WHERE id = 1');
-  if (!req.user.privacy_accepted_at || req.user.privacy_version !== pv.privacy_version) throw new HttpError(403, 'Bitte zuerst den Hinweis zur Standorterfassung bestätigen.', { code: 'privacy' });
-  const action = v.oneOf(req.body.action, 'Aktion', ['check_in', 'check_out', 'control'], { required: true });
-  const code = v.str(req.body.code, 'QR-Code', { required: true, max: 500 });
-  const lat = Number(req.body.lat);
-  const lng = Number(req.body.lng);
-  if (req.body.lat == null || req.body.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+/** Prüft und normalisiert die Scan-Eingaben (Aktion, QR-Code, GPS). */
+function scanInput(b) {
+  const action = v.oneOf(b.action, 'Aktion', ['check_in', 'check_out', 'control'], { required: true });
+  const code = v.str(b.code, 'QR-Code', { required: true, max: 500 });
+  const lat = Number(b.lat);
+  const lng = Number(b.lng);
+  if (b.lat == null || b.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     throw new HttpError(400, 'Ohne GPS-Standort ist kein Scan möglich. Bitte Standortfreigabe erlauben.', { code: 'gps' });
   }
-  const accuracy = v.num(req.body.accuracy, 'GPS-Genauigkeit', { min: 0, max: 100000 });
-  const ua = String(req.get('user-agent') || '').slice(0, 400);
+  return { action, code, lat, lng, accuracy: v.num(b.accuracy, 'GPS-Genauigkeit', { min: 0, max: 100000 }) };
+}
 
+/**
+ * Kern des Stempelns. `user` ist der Mitarbeiter, für den gestempelt wird.
+ * `source`: app (eigenes Handy), proxy (Handy eines Kollegen), terminal (Filial-Tablet).
+ */
+async function performScan(user, { action, code, lat, lng, accuracy, ua, source = 'app', viaUserId = null }) {
   const result = await db.tx(async (t) => {
     // Benutzerzeile sperren: verhindert parallele Doppel-Scans
-    await t.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [req.user.id]);
-    const obj = await resolveCode(req.user, code, t);
+    await t.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [user.id]);
+    const obj = await resolveCode(user, code, t);
     const company = (await t.query('SELECT geofence_mode FROM company WHERE id = 1')).rows[0];
     const now = (await t.query('SELECT now() AS now')).rows[0].now;
     const distance = Math.round(distanceMeters(lat, lng, obj.lat, obj.lng));
     const inside = distance <= obj.radius_m;
     const mode = obj.geofence_mode || company.geofence_mode;
-    const open = await openShift(req.user.id, t);
+    const open = await openShift(user.id, t);
 
     if (action === 'check_in' && open) {
-      throw conflict(`Sie sind bereits seit ${fmtTime(open.started_at)} Uhr bei „${open.object_name}“ im Dienst. Bitte zuerst den Dienst beenden.`, { code: 'already_on_duty' });
+      throw conflict(`${source === 'app' ? 'Sie sind' : `${user.display_name} ist`} bereits seit ${fmtTime(open.started_at)} Uhr bei „${open.object_name}“ im Dienst. Bitte zuerst den Dienst beenden.`, { code: 'already_on_duty' });
     }
     if (action !== 'check_in') {
-      if (!open) throw conflict('Sie sind derzeit nicht im Dienst. Bitte zuerst „Dienst beginnen“.', { code: 'not_on_duty' });
+      if (!open) throw conflict(`${source === 'app' ? 'Sie sind' : `${user.display_name} ist`} derzeit nicht im Dienst. Bitte zuerst „Dienst beginnen“.`, { code: 'not_on_duty' });
       if (open.object_id !== obj.id) {
-        throw bad(`Dieser QR-Code gehört zu „${obj.name}“, Ihr Dienst läuft aber bei „${open.object_name}“.`, { code: 'wrong_object' });
+        throw bad(`Dieser QR-Code gehört zu „${obj.name}“, der Dienst läuft aber bei „${open.object_name}“.`, { code: 'wrong_object' });
       }
     }
     if (action === 'control') {
@@ -174,10 +178,11 @@ router.post('/scan', EMP, async (req, res) => {
     }
 
     const label = { check_in: 'Check-in', check_out: 'Check-out', control: 'Kontrollscan' }[action];
+    const viaText = source === 'app' ? '' : ` (über ${source === 'proxy' ? 'Kollegen-Handy' : 'Stempel-Terminal'})`;
     if (!inside && mode === 'block') {
       await t.query(
         `INSERT INTO alerts(type, shift_id, user_id, object_id, message, created_at) VALUES ('blocked_scan', $1, $2, $3, $4, $5)`,
-        [open ? open.id : null, req.user.id, obj.id, `${label} blockiert: ${distance} m entfernt (erlaubt ${obj.radius_m} m)`, now]
+        [open ? open.id : null, user.id, obj.id, `${label}${viaText} blockiert: ${distance} m entfernt (erlaubt ${obj.radius_m} m)`, now]
       );
       return { blocked: true, distance, radius: obj.radius_m, objectName: obj.name };
     }
@@ -188,24 +193,10 @@ router.post('/scan', EMP, async (req, res) => {
         `INSERT INTO shifts(user_id, object_id, subcontractor_id, started_at, control_interval_min, next_control_due_at, welfare_interval_min, welfare_due_at, last_welfare_at)
          VALUES ($1,$2,$3,$4,$5, CASE WHEN $5::int IS NULL THEN NULL ELSE $4::timestamptz + make_interval(mins => $5::int) END,
                  $6, CASE WHEN $6::int IS NULL THEN NULL ELSE $4::timestamptz + make_interval(mins => $6::int) END, $4) RETURNING id`,
-        [req.user.id, obj.id, req.user.subcontractor_id, now, obj.control_interval_min, obj.welfare_interval_min]
+        [user.id, obj.id, user.subcontractor_id, now, obj.control_interval_min, obj.welfare_interval_min]
       )).rows[0];
       shiftId = sh.id;
-      // Mit geplanter Schicht verknüpfen: eigene Schicht im Zeitfenster, sonst eine offene (unbesetzte) übernehmen
-      const planned = (await t.query(
-        `SELECT p.id, p.user_id FROM planned_shifts p
-          WHERE p.object_id = $1 AND (p.user_id = $2 OR p.user_id IS NULL)
-            AND $3::timestamptz BETWEEN p.starts_at - interval '2 hours' AND p.ends_at
-            AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.planned_shift_id = p.id)
-          ORDER BY (p.user_id IS NULL), abs(EXTRACT(EPOCH FROM (p.starts_at - $3::timestamptz))) LIMIT 1 FOR UPDATE OF p`,
-        [obj.id, req.user.id, now])).rows[0];
-      if (planned) {
-        if (!planned.user_id) await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [planned.id, req.user.id]);
-        await t.query('UPDATE shifts SET planned_shift_id = $2 WHERE id = $1', [shiftId, planned.id]);
-        // Eine evtl. schon gemeldete No-Show-Warnung erledigt sich durch den (verspäteten) Dienstantritt
-        await t.query(`UPDATE alerts SET message = message || $2 WHERE planned_shift_id = $1 AND type = 'no_show' AND acknowledged_at IS NULL`,
-          [planned.id, ` – verspätet angetreten um ${fmtTime(now)} Uhr`]);
-      }
+      await linkPlanned(t, shiftId, obj.id, user.id, now);
     } else if (action === 'check_out') {
       await t.query('UPDATE shifts SET ended_at = $2, next_control_due_at = NULL, welfare_due_at = NULL WHERE id = $1', [shiftId, now]);
     } else if (open.control_interval_min) {
@@ -217,36 +208,76 @@ router.post('/scan', EMP, async (req, res) => {
         last_welfare_at = $2 WHERE id = $1`, [shiftId, now]);
     }
     const scan = (await t.query(
-      `INSERT INTO scans(shift_id, user_id, object_id, checkpoint_id, type, created_at, lat, lng, accuracy_m, distance_m, inside_geofence, user_agent)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [shiftId, req.user.id, obj.id, obj.checkpoint_id, action, now, lat, lng, accuracy, distance, inside, ua]
+      `INSERT INTO scans(shift_id, user_id, object_id, checkpoint_id, type, created_at, lat, lng, accuracy_m, distance_m, inside_geofence, user_agent, source, via_user_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      [shiftId, user.id, obj.id, obj.checkpoint_id, action, now, lat, lng, accuracy, distance, inside, ua, source, viaUserId]
     )).rows[0];
     if (!inside) {
       await t.query(
         `INSERT INTO alerts(type, shift_id, scan_id, user_id, object_id, message, created_at) VALUES ('outside_radius', $1, $2, $3, $4, $5, $6)`,
-        [shiftId, scan.id, req.user.id, obj.id, `${label} außerhalb des Radius (${distance} m, erlaubt ${obj.radius_m} m)`, now]
+        [shiftId, scan.id, user.id, obj.id, `${label}${viaText} außerhalb des Radius (${distance} m, erlaubt ${obj.radius_m} m)`, now]
       );
     }
     let hours = null;
     let signoff = null;
+    let keysHeld = [];
     if (action === 'check_out') {
       hours = (new Date(now) - new Date(open.started_at)) / 3600000;
       signoff = await report.afterCheckout(t, open);
+      keysHeld = (await t.query(`SELECT id, label FROM keys WHERE holder_user_id = $1 AND object_id = $2 AND active ORDER BY label`, [user.id, obj.id])).rows;
+      if (keysHeld.length) {
+        await t.query(`INSERT INTO alerts(type, shift_id, user_id, object_id, message, created_at) VALUES ('keys', $1, $2, $3, $4, $5)`,
+          [shiftId, user.id, obj.id, `Dienst beendet, aber noch ${keysHeld.length} Schlüssel/Ausrüstung nicht übergeben: ${keysHeld.map((k) => k.label).join(', ')}`, now]);
+      }
     }
     return {
       ok: true, action, shiftId, time: now, timeText: fmtDateTime(now), objectName: obj.name, checkpointName: obj.checkpoint_name,
-      inside, distance, radius: obj.radius_m, accuracy, hours, signoff,
+      inside, distance, radius: obj.radius_m, accuracy, hours, signoff, keysHeld, employeeName: user.display_name,
     };
   }).catch((e) => {
-    if (e.code === '23505') throw conflict('Sie sind bereits im Dienst (Doppel-Check-in verhindert).', { code: 'already_on_duty' });
+    if (e.code === '23505') throw conflict('Bereits im Dienst (Doppel-Check-in verhindert).', { code: 'already_on_duty' });
     throw e;
   });
 
   if (result.blocked) {
-    throw new HttpError(403, `Scan abgelehnt: Sie befinden sich ${result.distance} m vom Objekt „${result.objectName}“ entfernt (erlaubt sind ${result.radius} m). Bitte direkt am Objekt scannen.`, { code: 'outside_blocked', distance: result.distance, radius: result.radius });
+    throw new HttpError(403, `Scan abgelehnt: ${result.distance} m vom Objekt „${result.objectName}“ entfernt (erlaubt sind ${result.radius} m). Bitte direkt am Objekt scannen.`, { code: 'outside_blocked', distance: result.distance, radius: result.radius });
   }
   if (result.signoff && result.signoff.sendNow) report.queueReport(result.shiftId);
-  res.json(result);
+  return result;
+}
+
+/** Ist-Dienst mit geplanter Schicht verknüpfen: eigene Schicht im Zeitfenster, sonst eine offene (unbesetzte) übernehmen. */
+async function linkPlanned(t, shiftId, objectId, userId, at) {
+  const planned = (await t.query(
+    `SELECT p.id, p.user_id FROM planned_shifts p
+      WHERE p.object_id = $1 AND (p.user_id = $2 OR p.user_id IS NULL)
+        AND $3::timestamptz BETWEEN p.starts_at - interval '2 hours' AND p.ends_at
+        AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.planned_shift_id = p.id)
+      ORDER BY (p.user_id IS NULL), abs(EXTRACT(EPOCH FROM (p.starts_at - $3::timestamptz))) LIMIT 1 FOR UPDATE OF p`,
+    [objectId, userId, at])).rows[0];
+  if (!planned) return null;
+  if (!planned.user_id) await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [planned.id, userId]);
+  await t.query('UPDATE shifts SET planned_shift_id = $2 WHERE id = $1', [shiftId, planned.id]);
+  // Eine evtl. schon gemeldete No-Show-Warnung erledigt sich durch den (verspäteten) Dienstantritt
+  await t.query(`UPDATE alerts SET message = message || $2 WHERE planned_shift_id = $1 AND type = 'no_show' AND acknowledged_at IS NULL`,
+    [planned.id, ` – verspätet angetreten um ${fmtTime(at)} Uhr`]);
+  return planned.id;
+}
+
+async function privacyOk(u) {
+  const pv = await db.one('SELECT privacy_version FROM company WHERE id = 1');
+  return !!u.privacy_accepted_at && u.privacy_version === pv.privacy_version;
+}
+
+router.post('/scan', EMP, async (req, res) => {
+  if (!(await privacyOk(req.user))) throw new HttpError(403, 'Bitte zuerst den Hinweis zur Standorterfassung bestätigen.', { code: 'privacy' });
+  const input = scanInput(req.body);
+  res.json(await performScan(req.user, { ...input, ua: String(req.get('user-agent') || '').slice(0, 400) }));
 });
 
 module.exports = router;
+module.exports.performScan = performScan;
+module.exports.scanInput = scanInput;
+module.exports.linkPlanned = linkPlanned;
+module.exports.privacyOk = privacyOk;
+module.exports.openShift = openShift;

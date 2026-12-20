@@ -8,17 +8,14 @@ const { requireRole } = require('../middleware/auth');
 const { bad, notFound } = require('../services/errors');
 const { audit } = require('../services/audit');
 const { shiftFilter } = require('../services/filters');
+const { recordScope, objectScope, ADMIN_ROLES } = require('../services/scope');
 
 const router = express.Router();
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole(...ADMIN_ROLES);
 const SUPER = requireRole('superadmin');
 
 /** Scope-Bedingung für Tabellen mit user_id-Spalte (alias.user_id). */
-function userCond(user, params, alias) {
-  if (user.role === 'superadmin') return 'TRUE';
-  params.push(user.subcontractor_id);
-  return `${alias}.user_id IN (SELECT id FROM users WHERE subcontractor_id = $${params.length})`;
-}
+const userCond = recordScope;
 
 router.get('/dashboard/live', ADMIN, async (req, res) => {
   const params = [];
@@ -50,12 +47,7 @@ router.get('/dashboard/live', ADMIN, async (req, res) => {
   }
   // Objekte für die Karte
   const p2 = [];
-  let objScope = 'TRUE';
-  if (req.user.role === 'sub_admin') {
-    p2.push(req.user.subcontractor_id);
-    objScope = `o.id IN (SELECT object_id FROM subcontractor_objects WHERE subcontractor_id = $1
-      UNION SELECT o2.id FROM objects o2 JOIN subcontractor_branches sb ON sb.branch_id = o2.branch_id WHERE sb.subcontractor_id = $1)`;
-  }
+  const objScope = objectScope(req.user, p2, 'o');
   const objects = await db.many(`SELECT o.id, o.name, o.address, o.lat, o.lng, o.radius_m, b.name AS branch_name FROM objects o
     JOIN branches b ON b.id = o.branch_id WHERE o.active AND ${objScope} ORDER BY o.name`, p2);
 
@@ -117,7 +109,8 @@ router.post('/alerts/ack-all', ADMIN, async (req, res) => {
 /* ---------------- Dienste / Protokoll ---------------- */
 
 const SHIFT_SELECT = `
-  SELECT s.id, s.user_id, s.object_id, s.started_at, s.ended_at, s.corrected, s.closed_by_admin, s.note, s.control_interval_min,
+  SELECT s.id, s.user_id, s.object_id, s.started_at, s.ended_at, s.corrected, s.closed_by_admin, s.note, s.control_interval_min, s.manual, s.manual_reason,
+         (SELECT count(*) FROM scans sc WHERE sc.shift_id = s.id AND sc.source <> 'app') AS proxy_count,
          u.display_name, u.personnel_no, sub.name AS subcontractor_name, o.name AS object_name, b.name AS branch_name,
          CASE WHEN s.ended_at IS NULL THEN NULL ELSE EXTRACT(EPOCH FROM (s.ended_at - s.started_at)) / 3600 END AS hours,
          (SELECT count(*) FROM scans sc WHERE sc.shift_id = s.id AND sc.type = 'control') AS control_count,
@@ -134,7 +127,7 @@ async function listShifts(user, q) {
   const f = shiftFilter(user, q);
   let rows = await db.many(`${SHIFT_SELECT} WHERE ${f.where} ORDER BY s.started_at DESC LIMIT 5000`, f.params);
   if (q.only_issues === '1' || q.only_issues === 'true') {
-    rows = rows.filter((r) => r.outside_count > 0 || r.missed_count > 0 || r.missing_checkout_count > 0 || r.corrected || !r.ended_at);
+    rows = rows.filter((r) => r.outside_count > 0 || r.missed_count > 0 || r.missing_checkout_count > 0 || r.corrected || r.manual || r.proxy_count > 0 || !r.ended_at);
   }
   return { rows, from: f.from, to: f.to };
 }
@@ -184,8 +177,9 @@ router.get('/shifts/:id', ADMIN, async (req, res) => {
   const s = await visibleShift(req.user, id);
   const o = await db.one('SELECT lat, lng, radius_m FROM objects WHERE id = $1', [s.object_id]);
   const scans = await db.many(
-    `SELECT sc.id, sc.type, sc.created_at, sc.lat, sc.lng, sc.accuracy_m, sc.distance_m, sc.inside_geofence, sc.user_agent, cp.name AS checkpoint_name
-       FROM scans sc LEFT JOIN checkpoints cp ON cp.id = sc.checkpoint_id WHERE sc.shift_id = $1 ORDER BY sc.created_at`, [id]);
+    `SELECT sc.id, sc.type, sc.created_at, sc.lat, sc.lng, sc.accuracy_m, sc.distance_m, sc.inside_geofence, sc.user_agent, sc.source,
+            vu.display_name AS via_name, cp.name AS checkpoint_name
+       FROM scans sc LEFT JOIN checkpoints cp ON cp.id = sc.checkpoint_id LEFT JOIN users vu ON vu.id = sc.via_user_id WHERE sc.shift_id = $1 ORDER BY sc.created_at`, [id]);
   const alerts = await db.many('SELECT * FROM alerts WHERE shift_id = $1 ORDER BY created_at', [id]);
   const corrections = await db.many(
     `SELECT c.*, u.display_name AS admin_name FROM shift_corrections c LEFT JOIN users u ON u.id = c.admin_id WHERE c.shift_id = $1 ORDER BY c.created_at`, [id]);
@@ -203,8 +197,9 @@ router.get('/shifts/:id', ADMIN, async (req, res) => {
 });
 
 /** Nachträgliche Korrektur (z. B. vergessener Check-out). Wird protokolliert. */
-router.put('/shifts/:id', SUPER, async (req, res) => {
+router.put('/shifts/:id', requireRole('superadmin', 'branch_admin'), async (req, res) => {
   const id = v.int(req.params.id, 'ID', { required: true, min: 1 });
+  await visibleShift(req.user, id);
   const startedAt = v.date(req.body.started_at, 'Dienstbeginn', { required: true });
   const endedAt = v.date(req.body.ended_at, 'Dienstende');
   const reason = v.str(req.body.reason, 'Begründung', { required: true, min: 5, max: 500 });

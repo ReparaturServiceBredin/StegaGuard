@@ -1,5 +1,5 @@
 // Verwaltungsoberfläche: Layout, Navigation, Routing
-import { html, noHttpsNotice, fmtTime, toast } from '../ui.js';
+import { html, noHttpsNotice, fmtTime, toast, ROLES } from '../ui.js';
 import { get, post } from '../api.js';
 import { router, logout } from '../app.js';
 import { accountView } from './shared.js';
@@ -23,6 +23,7 @@ export function mountAdmin(app, me) {
     ['/users', '👥', sup ? 'Benutzer' : 'Mitarbeiter'],
     null,
     ['/qr-print', '🖨️', 'QR-Druckansicht'],
+    ['/terminal', '📟', 'Stempel-Terminal'],
     sup && ['/audit', '🧾', 'Audit-Log'],
     sup && ['/settings', '⚙️', 'Einstellungen'],
     ['/account', '👤', 'Mein Konto'],
@@ -30,10 +31,10 @@ export function mountAdmin(app, me) {
   app.innerHTML = String(html`
     <div class="admin-shell">
       <aside class="sidebar" id="sidebar">
-        <div class="brand"><img class="brand-logo" src="/brand/logo-light.png" alt="Stega Sicherheit"><small>StegaGuard · ${me.subcontractorName || me.companyName}</small></div>
+        <div class="brand"><img class="brand-logo" src="/brand/logo-light.png" alt="Stega Sicherheit"><small>StegaGuard · ${me.subcontractorName || (me.branchName ? `Filiale ${me.branchName}` : me.companyName)}</small></div>
         <nav>${nav.map((n) => (n === null ? html`<hr>` : n ? html`<a href="#${n[0]}" data-nav="${n[0]}" data-title="${n[2]}"><span class="ico">${n[1]}</span>${n[2]}</a>` : ''))}</nav>
         <div class="sidebar-foot">
-          <div class="who">${me.displayName}<small>${me.role === 'superadmin' ? 'Superadmin' : 'Subunternehmer-Admin'}</small></div>
+          <div class="who">${me.displayName}<small>${ROLES[me.role] || me.role}</small></div>
           <button class="btn btn-sm" id="logout">Abmelden</button>
         </div>
       </aside>
@@ -84,6 +85,8 @@ export function mountAdmin(app, me) {
     [/^\/settings$/, lazy('./manage.js', 'settingsView')],
     [/^\/audit$/, lazy('./manage.js', 'auditView')],
     [/^\/qr-print$/, lazy('./manage.js', 'qrPrintView')],
+    [/^\/terminal$/, lazy('./terminal.js', 'terminalView')],
+    [/^\/terminal\/scan\/(check_in|check_out|control)$/, async (a) => (await import('./employee.js')).terminalScan(main, a)],
     [/^\/account$/, () => accountView(main, me)],
   ], '/dashboard');
   watchSos(app);

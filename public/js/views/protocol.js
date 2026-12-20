@@ -56,7 +56,8 @@ export async function protocolView(main, me) {
   main.innerHTML = String(html`
     <div id="fb"></div>
     <div class="tabs"><button data-tab="shifts">Dienste</button><button data-tab="scans">Einzelne Scans</button>
-      <label class="check inline"><input type="checkbox" id="issues"> nur Auffälligkeiten</label><span class="spacer"></span><span id="exp"></span></div>
+      <label class="check inline"><input type="checkbox" id="issues"> nur Auffälligkeiten</label><span class="spacer"></span>
+      ${['superadmin', 'branch_admin'].includes(me.role) ? html`<button class="btn btn-sm" id="manual">✍️ Dienst nachtragen</button>` : ''}<span id="exp"></span></div>
     <div class="card table-card" id="list"></div>`);
   let q = await filterBar(main.querySelector('#fb'), me, (v) => { q = v; load(); });
   const load = async () => {
@@ -79,7 +80,7 @@ export async function protocolView(main, me) {
             <td>${r.ended_at ? fmtDateTime(r.ended_at) : badge('läuft', 'green')}</td>
             <td class="num">${fmtHours(r.hours)}</td>
             <td class="num">${r.control_count}</td>
-            <td>${r.outside_count > 0 ? badge(`${r.outside_count}× außerhalb`, 'red') : ''}${r.missed_count > 0 ? badge(`${r.missed_count}× verpasst`, 'orange') : ''}${r.missing_checkout_count > 0 ? badge('Check-out fehlte', 'purple') : ''}${r.corrected ? badge('korrigiert', 'gray') : ''}</td>
+            <td>${r.outside_count > 0 ? badge(`${r.outside_count}× außerhalb`, 'red') : ''}${r.missed_count > 0 ? badge(`${r.missed_count}× verpasst`, 'orange') : ''}${r.missing_checkout_count > 0 ? badge('Check-out fehlte', 'purple') : ''}${r.manual ? badge('nachgetragen', 'orange') : r.corrected ? badge('korrigiert', 'gray') : ''}${r.proxy_count > 0 ? badge('Ersatzgerät', 'blue') : ''}</td>
           </tr>`)}</tbody>
           <tfoot><tr><td colspan="5">${rows.length} Dienste</td><td class="num"><strong>${fmtHours(total)}</strong></td><td colspan="2"></td></tr></tfoot></table></div>`
           : emptyState('Keine Dienste im gewählten Zeitraum.'));
@@ -102,7 +103,37 @@ export async function protocolView(main, me) {
   on(main, 'click', '[data-tab]', (e, b) => { tab = b.dataset.tab; sessionStorage.setItem('sg_ptab', tab); load(); });
   main.querySelector('#issues').onchange = load;
   on(main, 'click', '[data-shift]', (e, el) => openShift(el.dataset.shift, me, load));
+  const mb = main.querySelector('#manual');
+  if (mb) mb.onclick = () => manualEntry(load);
   await load();
+}
+
+/** Leitstelle trägt einen Dienst ohne Scan nach (Akku leer, kein Ersatzgerät). */
+export async function manualEntry(onDone) {
+  const o = await get('/shifts/manual/options').catch((e) => { toast(e.message, 'error'); return null; });
+  if (!o) return;
+  const now = new Date();
+  now.setSeconds(0, 0);
+  const m = modal('Dienst nachtragen (ohne Scan)', html`
+    <form id="mf" class="form-grid">
+      <p class="span2 notice">Nur für Notfälle, z. B. Handy-Akku leer und kein Kollegen-Handy/Terminal verfügbar. Der Dienst wird im Protokoll,
+        im Leistungsnachweis und für den Kunden deutlich als <b>„nachgetragen“</b> gekennzeichnet. Laufende Dienste ohne Ende beendet der Mitarbeiter
+        später normal per Scan oder Sie tragen das Ende über „Dienst korrigieren“ nach.</p>
+      <label>Mitarbeiter<select name="user_id" required><option value="">– bitte wählen –</option>${o.users.map((u) => html`<option value="${u.id}">${u.display_name}${u.subcontractor_name ? ` (${u.subcontractor_name})` : ''}</option>`)}</select></label>
+      <label>Objekt<select name="object_id" required><option value="">– bitte wählen –</option>${o.objects.map((x) => html`<option value="${x.id}">${x.name}</option>`)}</select></label>
+      <label>Dienstbeginn<input type="datetime-local" name="started_at" value="${toLocalInput(now)}" required></label>
+      <label>Dienstende (leer = läuft noch)<input type="datetime-local" name="ended_at"></label>
+      <label class="span2">Grund (Pflicht, wird protokolliert)<input name="reason" required minlength="5" maxlength="500" placeholder="z. B. Akku leer, Mitarbeiter hat 18:02 Uhr telefonisch Dienstbeginn gemeldet"></label>
+      <div class="form-actions span2"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-primary" type="submit">Nachtragen</button></div>
+    </form>`);
+  const f = m.el.querySelector('#mf');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = formData(f);
+    await submitting(f.querySelector('[type=submit]'), () => post('/shifts/manual', {
+      user_id: d.user_id, object_id: d.object_id, started_at: fromLocalInput(d.started_at), ended_at: fromLocalInput(d.ended_at), reason: d.reason,
+    })).then(() => { toast('Dienst nachgetragen und protokolliert.', 'success'); m.close(); if (onDone) onDone(); }).catch(() => {});
+  });
 }
 
 /** Detailansicht eines Dienstes inkl. Karte, Scans, Warnungen, Korrekturen und Korrekturformular */
@@ -121,14 +152,14 @@ export async function openShift(id, me, onChange) {
         <dt>Ende</dt><dd>${s.ended_at ? fmtDateTime(s.ended_at) : badge('läuft noch', 'green')}${s.planned_end && s.ended_at && new Date(s.planned_end) - new Date(s.ended_at) > 900000 ? html` ${badge(`${Math.round((new Date(s.planned_end) - new Date(s.ended_at)) / 60000)} Min. zu früh`, 'orange')}` : ''}</dd>
         <dt>Dauer</dt><dd>${s.hours != null ? fmtHours(s.hours) + ' Std.' : '–'}</dd>
         ${s.control_interval_min ? html`<dt>Kontrollintervall</dt><dd>alle ${s.control_interval_min} Min.</dd>` : ''}
-        ${s.note ? html`<dt>Notiz</dt><dd>${s.note}</dd>` : ''}
+        ${s.manual ? html`<dt>Nachtrag</dt><dd>${badge('ohne Scan nachgetragen', 'orange')} ${s.manual_reason}</dd>` : s.note ? html`<dt>Notiz</dt><dd>${s.note}</dd>` : ''}
       </dl>
       <div id="smap" class="map map-sm"></div>
       <h3>Scans</h3>
       <div class="table-wrap"><table class="table table-sm"><thead><tr><th>Zeit</th><th>Art</th><th>Kontrollpunkt</th><th class="num">Entf.</th><th class="num">GPS ±</th><th>Koordinaten</th><th>Gerät</th></tr></thead>
       <tbody>${s.scans.map((x) => html`<tr class="${x.inside_geofence ? '' : 'row-bad'}"><td>${fmtDateTime(x.created_at)}</td><td>${SCAN_TYPES[x.type]}</td><td>${x.checkpoint_name || '–'}</td>
         <td class="num">${Math.round(x.distance_m)} m</td><td class="num">${x.accuracy_m != null ? Math.round(x.accuracy_m) + ' m' : '–'}</td>
-        <td><small>${x.lat.toFixed(5)}, ${x.lng.toFixed(5)}</small></td><td><small class="ua" title="${x.user_agent || ''}">${uaShort(x.user_agent)}</small></td></tr>`)}</tbody></table></div>
+        <td><small>${x.lat.toFixed(5)}, ${x.lng.toFixed(5)}</small></td><td><small class="ua" title="${x.user_agent || ''}">${x.source && x.source !== 'app' ? html`${badge(x.source === 'proxy' ? 'Kollegen-Handy' : 'Terminal', 'blue')} ${x.via_name || ''}<br>` : ''}${uaShort(x.user_agent)}</small></td></tr>`)}</tbody></table></div>
       ${s.incidents.length ? html`<h3>Wachbuch</h3><ul class="inc-list">${s.incidents.map((i) => html`<li class="sev-${i.severity}">
         <div><b>${fmtTime(i.created_at)}</b> ${i.category} ${badge(SEVERITY[i.severity][0], SEVERITY[i.severity][1])}</div><p>${i.text}</p>${photoThumbs(i.photo_ids)}</li>`)}</ul>` : ''}
       ${s.ended_at ? html`<h3>Leistungsnachweis</h3>
@@ -142,7 +173,7 @@ export async function openShift(id, me, onChange) {
       ${s.alerts.length ? html`<h3>Warnungen</h3><ul class="plain">${s.alerts.map((a) => html`<li>${badge(ALERT_TYPES[a.type], ALERT_COLORS[a.type] || 'red')} ${a.message} <small class="muted">${fmtDateTime(a.created_at)}${a.acknowledged_at ? ' · quittiert' : ''}</small></li>`)}</ul>` : ''}
       ${s.corrections.length ? html`<h3>Korrekturen</h3><ul class="plain">${s.corrections.map((c) => html`<li><b>${fmtDateTime(c.created_at)}</b> durch ${c.admin_name || '–'}: 
         Beginn ${fmtDateTime(c.old_started_at)} → ${fmtDateTime(c.new_started_at)}, Ende ${c.old_ended_at ? fmtDateTime(c.old_ended_at) : 'offen'} → ${c.new_ended_at ? fmtDateTime(c.new_ended_at) : 'offen'}<br><i>„${c.reason}“</i></li>`)}</ul>` : ''}
-      ${me.role === 'superadmin' ? html`
+      ${['superadmin', 'branch_admin'].includes(me.role) ? html`
         <details class="correct" ${!s.ended_at ? 'open' : ''}><summary><b>✏️ Dienst korrigieren</b> ${!s.ended_at ? '(z. B. vergessener Check-out)' : ''}</summary>
           <form id="corr" class="form-grid">
             <label>Dienstbeginn<input type="datetime-local" name="started_at" value="${toLocalInput(s.started_at)}" required></label>

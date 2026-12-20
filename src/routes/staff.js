@@ -11,7 +11,7 @@ const quals = require('../services/quals');
 
 const router = express.Router();
 const SUPER = requireRole('superadmin');
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole('superadmin', 'sub_admin', 'branch_admin');
 const idParam = (req) => v.int(req.params.id, 'ID', { required: true, min: 1 });
 const today = () => quals.ymd(new Date());
 

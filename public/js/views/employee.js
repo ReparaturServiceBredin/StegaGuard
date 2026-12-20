@@ -3,6 +3,7 @@ import { get, post } from '../api.js';
 import { html, raw, toast, noHttpsNotice, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge, isoDate } from '../ui.js';
 import { router, logout, start, state } from '../app.js';
 import { accountView } from './shared.js';
+import { terminalView } from './terminal.js';
 import { planView, logbookView, signoffView, sosView } from './employee-extra.js';
 
 let root;
@@ -41,6 +42,8 @@ export function mountEmployee(app, user) {
     [/^\/logbook$/, () => logbookView(root)],
     [/^\/signoff\/(\d+)$/, (id) => signoffView(root, id)],
     [/^\/sos$/, () => sosView(root, me)],
+    [/^\/terminal$/, () => terminalView(root, me)],
+    [/^\/terminal\/scan\/(check_in|check_out|control)$/, (a) => terminalScan(root, a)],
     [/^\/account$/, () => accountView(root, me)],
   ], '/');
 }
@@ -75,6 +78,7 @@ async function home() {
           <span>${fmtDate(n.starts_at)} · ${fmtTime(n.starts_at)}–${fmtTime(n.ends_at)} Uhr</span>${n.object_address ? html`<small class="muted">${n.object_address}</small>` : ''}</div>` : ''}
         <button class="big-btn start" data-go="check_in"><span class="big-ico">▶</span>Dienst beginnen</button>
         <p class="muted center">Am Objekt den QR-Code scannen. Ihr Standort wird nur im Moment des Scans erfasst.</p>
+        <a class="btn btn-block terminal-link" href="#/terminal">📱 Für einen Kollegen stempeln (Handy-Akku leer?)</a>
       </section>`);
     on(root, 'click', '[data-go]', (e, b) => { location.hash = `#/scan/${b.dataset.go}`; });
     return;
@@ -267,7 +271,16 @@ function getPosition(opts) {
   });
 }
 
-async function scanView(action) {
+/** Scan im Terminal-Modus (Kollegen-Handy/Filial-Tablet) in einem beliebigen Container. */
+export function terminalScan(container, action) {
+  root = container;
+  const ctx = JSON.parse(sessionStorage.getItem('sg_terminal') || 'null');
+  if (!ctx || !ctx.ticket) { location.hash = '#/terminal'; return undefined; }
+  return scanView(action, ctx);
+}
+
+async function scanView(action, ctx = null) {
+  const backHash = ctx ? '#/terminal' : '#/';
   const pendingCode = sessionStorage.getItem('sg_pending_code');
   sessionStorage.removeItem('sg_pending_code');
   let qr = null;
@@ -287,11 +300,11 @@ async function scanView(action) {
     root.innerHTML = String(html`<section class="scan-view">
       <div class="scan-head ${cls}"><button class="icon-btn" id="back" aria-label="Zurück">←</button><h2>${title}</h2></div>
       <div id="scan-body">${body}</div></section>`);
-    root.querySelector('#back').onclick = () => { location.hash = '#/'; };
+    root.querySelector('#back').onclick = () => { location.hash = backHash; };
   };
 
   // "auto": Aktion anhand des Dienststatus bestimmen (QR-Link aus Kamera-App)
-  if (action === 'auto') {
+  if (action === 'auto' && !ctx) {
     let st;
     try { st = await get('/my/status'); } catch (e) { toast(e.message, 'error'); location.hash = '#/'; return; }
     if (!st.shift) action = 'check_in';
@@ -306,7 +319,7 @@ async function scanView(action) {
       return;
     }
   }
-  const A = ACTION_TEXT[action];
+  const A = ctx ? { ...ACTION_TEXT[action], title: `${ACTION_TEXT[action].title}: ${ctx.name}` } : ACTION_TEXT[action];
 
   if (!window.isSecureContext) {
     shell(A.title, A.cls, html`<div class="card error-card"><h3>📷 Scan in dieser Demo nicht verfügbar</h3>
@@ -414,20 +427,22 @@ async function scanView(action) {
       if (!position || fresh.coords.accuracy <= position.coords.accuracy * 1.5) position = fresh;
     } catch {}
     try {
-      const r = await post('/scan', {
-        action, code,
+      const r = await post(ctx ? '/terminal/scan' : '/scan', {
+        action, code, ticket: ctx ? ctx.ticket : undefined,
         lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy,
       });
+      if (ctx) sessionStorage.removeItem('sg_terminal'); // ein Ticket je Vorgang
       if (navigator.vibrate) navigator.vibrate(r.inside ? [100] : [300, 100, 300]);
       result(r);
     } catch (e) {
-      if (e.code === 'privacy') return start();
+      if (e.code === 'privacy' && !ctx) return start();
+      if (e.code === 'ticket') { sessionStorage.removeItem('sg_terminal'); toast(e.message, 'error', 6000); location.hash = '#/terminal'; return; }
       shell(A.title, A.cls, html`<ol class="steps"><li class="done">Standort</li><li class="done">QR-Code</li><li class="active err">Fertig</li></ol>
         <div class="card error-card result-err"><div class="result-ico">✖</div><h3>Scan nicht gespeichert</h3><p>${e.message}</p>
         <div class="btn-stack"><button class="btn btn-primary btn-block" id="again">Erneut scannen</button>
         <button class="btn btn-block" id="home">Zur Übersicht</button></div></div>`);
       root.querySelector('#again').onclick = () => stepCamera();
-      root.querySelector('#home').onclick = () => { location.hash = '#/'; };
+      root.querySelector('#home').onclick = () => { location.hash = backHash; };
     }
   };
 
@@ -436,7 +451,8 @@ async function scanView(action) {
     shell(A.title, A.cls, html`
       <div class="card result ${ok ? 'result-ok' : 'result-outside'}">
         <div class="result-ico">${ok ? '✔' : '!'}</div>
-        <h3>${{ check_in: 'Dienst begonnen', check_out: 'Dienst beendet', control: 'Kontrollscan gespeichert' }[r.action]}</h3>
+        <h3>${{ check_in: 'Dienst begonnen', check_out: 'Dienst beendet', control: 'Kontrollscan gespeichert' }[r.action]}${ctx ? html`<br><small>für ${r.employeeName}</small>` : ''}</h3>
+        ${r.keysHeld && r.keysHeld.length ? html`<p class="notice warn">🔑 Noch nicht übergeben: <b>${r.keysHeld.map((k) => k.label).join(', ')}</b>. Bitte an die Ablösung oder in die Aufbewahrung übergeben – die Einsatzleitung wurde informiert.</p>` : ''}
         ${!ok ? html`<p class="outside-text">Außerhalb des Radius! Sie waren ${r.distance} m vom Objekt entfernt (erlaubt: ${r.radius} m). Der Scan wurde gespeichert und für die Einsatzleitung markiert.</p>` : ''}
         <dl class="kv">
           <dt>Objekt</dt><dd>${r.objectName}</dd>
@@ -445,12 +461,12 @@ async function scanView(action) {
           <dt>Entfernung</dt><dd>${r.distance} m ${r.accuracy ? html`<small>(GPS ± ${Math.round(r.accuracy)} m)</small>` : ''}</dd>
           ${r.hours != null ? html`<dt>Dienstzeit</dt><dd>${fmtHours(r.hours)} Std.</dd>` : ''}
         </dl>
-        ${r.signoff && r.signoff.needsSignature ? html`<a class="btn btn-primary btn-block btn-lg" href="#/signoff/${r.shiftId}">✍️ Weiter zur Kundenunterschrift</a>`
+        ${r.signoff && r.signoff.needsSignature && !ctx ? html`<a class="btn btn-primary btn-block btn-lg" href="#/signoff/${r.shiftId}">✍️ Weiter zur Kundenunterschrift</a>`
     : html`${r.signoff && r.signoff.reportMode !== 'none' ? html`<p class="muted small">📧 Der Leistungsnachweis wird automatisch an den Kunden gesendet.</p>` : ''}
         <button class="btn btn-primary btn-block btn-lg" id="done">Fertig</button>`}
       </div>`);
     const d = root.querySelector('#done');
-    if (d) d.onclick = () => { location.hash = '#/'; };
+    if (d) d.onclick = () => { location.hash = backHash; };
   };
 
   stepGps();

@@ -7,20 +7,23 @@ const { requireRole, requireAuth } = require('../middleware/auth');
 const { bad, notFound } = require('../services/errors');
 const { audit } = require('../services/audit');
 const { shiftFilter } = require('../services/filters');
+const { recordScope } = require('../services/scope');
 const report = require('../services/report');
 const mailer = require('../services/mailer');
 
 const router = express.Router();
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole('superadmin', 'sub_admin', 'branch_admin');
 const SUPER = requireRole('superadmin');
 
 /** Sichtbarkeit eines Dienstes (für Wachbuch, Fotos, Berichte) je Rolle. */
 async function canSeeShift(user, shiftId) {
   const s = await db.one(
-    `SELECT s.id, s.user_id, s.subcontractor_id, o.customer_id FROM shifts s JOIN objects o ON o.id = s.object_id WHERE s.id = $1`, [shiftId]);
+    `SELECT s.id, s.user_id, s.subcontractor_id, o.customer_id, o.branch_id, u.branch_id AS user_branch_id
+       FROM shifts s JOIN objects o ON o.id = s.object_id JOIN users u ON u.id = s.user_id WHERE s.id = $1`, [shiftId]);
   if (!s) return null;
   if (user.role === 'superadmin') return s;
   if (user.role === 'sub_admin' && s.subcontractor_id === user.subcontractor_id) return s;
+  if (user.role === 'branch_admin' && (s.branch_id === user.branch_id || (!s.subcontractor_id && s.user_branch_id === user.branch_id))) return s;
   if (user.role === 'employee' && s.user_id === user.id) return s;
   if (user.role === 'customer' && s.customer_id === user.customer_id) return s;
   return null;
@@ -98,11 +101,7 @@ router.get('/mail/status', SUPER, async (req, res) => {
 
 router.get('/alerts/sos-open', ADMIN, async (req, res) => {
   const params = [];
-  let scope = 'TRUE';
-  if (req.user.role !== 'superadmin') {
-    params.push(req.user.subcontractor_id);
-    scope = `a.user_id IN (SELECT id FROM users WHERE subcontractor_id = $1)`;
-  }
+  const scope = recordScope(req.user, params, 'a');
   res.json(await db.many(
     `SELECT a.id, a.type, a.message, a.created_at, a.lat, a.lng, a.accuracy_m, a.shift_id, u.display_name, u.phone, u.personnel_no,
             o.name AS object_name, o.address AS object_address

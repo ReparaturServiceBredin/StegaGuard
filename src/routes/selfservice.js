@@ -17,7 +17,7 @@ const { fmtTime, fmtDate } = require('../services/format');
 
 const router = express.Router();
 const EMP = requireRole('employee');
-const ADMIN = requireRole('superadmin', 'sub_admin');
+const ADMIN = requireRole('superadmin', 'sub_admin', 'branch_admin');
 const idParam = (req) => v.int(req.params.id, 'ID', { required: true, min: 1 });
 const KINDS = plan.ABSENCE_KINDS;
 const KIND_LABEL = { vacation: 'Urlaub', sick: 'Krankmeldung', off: 'Frei-Wunsch', other: 'Sonstige Abwesenheit' };

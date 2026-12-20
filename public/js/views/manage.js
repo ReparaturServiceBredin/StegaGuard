@@ -92,7 +92,7 @@ export async function subcontractorsView(main) {
 
 export async function usersView(main, me) {
   const sup = me.role === 'superadmin';
-  const [rows, subs, customers] = await Promise.all([get('/users'), sup ? get('/subcontractors') : Promise.resolve([]), sup ? get('/customers') : Promise.resolve([])]);
+  const [rows, subs, customers, branches] = await Promise.all([get('/users'), sup ? get('/subcontractors') : Promise.resolve([]), sup ? get('/customers') : Promise.resolve([]), sup ? get('/branches') : Promise.resolve([])]);
   const f = JSON.parse(sessionStorage.getItem('sg_ufilter') || '{}');
   main.innerHTML = String(html`
     <div class="toolbar">
@@ -104,10 +104,11 @@ export async function usersView(main, me) {
     <div class="card table-card"><div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Benutzername</th>${sup ? html`<th>Rolle</th>` : ''}<th>Firma</th><th>Status</th><th>Letzter Login</th><th></th></tr></thead>
     <tbody>${rows.map((u) => html`<tr data-row data-role="${u.role}" data-sub="${u.subcontractor_id || 'none'}" data-search="${(u.display_name + ' ' + u.username + ' ' + (u.personnel_no || '')).toLowerCase()}">
       <td><strong>${u.display_name}</strong>${u.personnel_no ? html`<br><small class="muted">${u.personnel_no}</small>` : ''}</td>
-      <td>${u.username}</td>${sup ? html`<td>${ROLES[u.role]}</td>` : ''}<td>${u.role === 'customer' ? u.customer_name : u.subcontractor_name || 'Hauptfirma'}</td>
+      <td>${u.username}</td>${sup ? html`<td>${ROLES[u.role]}</td>` : ''}<td>${u.role === 'customer' ? u.customer_name : u.subcontractor_name || 'Hauptfirma'}${u.branch_name ? html`<br><small class="muted">Filiale ${u.branch_name}</small>` : ''}</td>
       <td>${u.active ? badge('aktiv', 'green') : badge('gesperrt', 'red')}${u.on_duty_at ? badge('im Dienst', 'blue') : ''}${u.role === 'employee' && !u.privacy_accepted_at ? badge('DS-Hinweis offen', 'gray') : ''}</td>
       <td><small>${fmtDateTime(u.last_login_at)}</small></td>
       <td class="actions"><button class="btn btn-sm" data-edit="${u.id}">Bearbeiten</button>
+        ${u.role === 'employee' ? html`<button class="btn btn-sm" data-pin="${u.id}" title="Stempel-PIN für Notfall-Stempeln">PIN${u.has_pin ? ' ✓' : ''}</button>` : ''}
         ${u.id !== me.id ? html`<button class="btn btn-sm" data-pw="${u.id}">Passwort</button>
         <button class="btn btn-sm ${u.active ? 'btn-danger-outline' : ''}" data-lock="${u.id}" data-active="${u.active}">${u.active ? 'Sperren' : 'Entsperren'}</button>` : ''}</td></tr>`)}</tbody></table></div></div>`);
   const reload = () => usersView(main, me);
@@ -130,6 +131,7 @@ export async function usersView(main, me) {
       <label>Benutzername<input name="username" value="${u.username || ''}" required autocapitalize="none" autocomplete="off" pattern="[A-Za-z0-9._\\-]{3,50}"></label>
       ${sup ? html`<label>Rolle<select name="role" id="frole">${Object.entries(ROLES).map(([k, v]) => opt(k, v, u.role))}</select></label>
         <label id="lsub">Firma<select name="subcontractor_id" id="fsub">${opt('', 'Hauptfirma (eigenes Personal)', u.subcontractor_id)}${subs.map((s) => opt(s.id, s.name, u.subcontractor_id))}</select></label>
+        <label id="lbranch">Filiale<select name="branch_id" id="fbranch">${opt('', '– keine –', u.branch_id)}${branches.map((b) => opt(b.id, b.name, u.branch_id))}</select></label>
         <label id="lcust" hidden>Kunde<select name="customer_id" id="fcust">${opt('', '– bitte wählen –', u.customer_id)}${customers.map((c) => opt(c.id, c.name, u.customer_id))}</select></label>` : ''}
       <label>Personalnummer<input name="personnel_no" value="${u.personnel_no || ''}"></label>
       <label>Telefon<input name="phone" value="${u.phone || ''}"></label>
@@ -145,13 +147,20 @@ export async function usersView(main, me) {
     if (fr) {
       const sync = () => {
         const cust = fr.value === 'customer';
-        fs.disabled = fr.value === 'superadmin' || cust;
+        const ba = fr.value === 'branch_admin';
+        fs.disabled = fr.value === 'superadmin' || cust || ba;
         if (fs.disabled) fs.value = '';
-        m.el.querySelector('#lsub').hidden = cust;
+        m.el.querySelector('#lsub').hidden = cust || ba;
+        const fb = m.el.querySelector('#fbranch');
+        const showBranch = ba || (fr.value === 'employee' && !fs.value);
+        m.el.querySelector('#lbranch').hidden = !showBranch;
+        fb.disabled = !showBranch;
+        fb.required = ba;
         m.el.querySelector('#lcust').hidden = !cust;
         m.el.querySelector('#fcust').disabled = !cust;
       };
       fr.onchange = sync;
+      fs.onchange = sync;
       sync();
     }
   };
@@ -162,6 +171,16 @@ export async function usersView(main, me) {
     formModal(`Neues Passwort für ${u.display_name}`, html`<label class="span2">Neues Startpasswort (mind. 8 Zeichen)<input name="password" required minlength="8" autocomplete="new-password"></label>
       <p class="span2 muted small">Der Benutzer wird abgemeldet und muss das Passwort beim nächsten Login ändern.</p>`,
     (d) => post(`/users/${u.id}/password`, d), reload);
+  });
+  on(main, 'click', '[data-pin]', (e, el) => {
+    const u = rows.find((r) => r.id === Number(el.dataset.pin));
+    const m = formModal(`Stempel-PIN für ${u.display_name}`, html`<label class="span2">Neue PIN (4–6 Ziffern)<input name="pin" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" required autocomplete="off"></label>
+      <p class="span2 muted small">Mit Benutzername/Personalnummer + PIN kann der Mitarbeiter über das Handy eines Kollegen oder ein Stempel-Terminal stempeln.
+      Teilen Sie die PIN nur persönlich mit. Der Mitarbeiter kann sie unter „Konto“ selbst ändern.</p>
+      ${u.has_pin ? html`<p class="span2"><button type="button" class="btn btn-sm btn-danger-outline" id="pinrm">PIN löschen</button></p>` : ''}`,
+    (d) => post(`/users/${u.id}/pin`, d), reload);
+    const rm = m.el.querySelector('#pinrm');
+    if (rm) rm.onclick = () => post(`/users/${u.id}/pin`, { remove: true }).then(() => { toast('PIN gelöscht.', 'success'); m.close(); reload(); }).catch((er) => toast(er.message, 'error'));
   });
   on(main, 'click', '[data-lock]', async (e, el) => {
     const active = el.dataset.active === 'true';

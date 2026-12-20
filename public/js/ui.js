@@ -67,14 +67,16 @@ export function modal(title, content, { wide = false, onClose } = {}) {
   return { el: wrap.querySelector('.modal'), close };
 }
 
-export function confirmDialog(message, { ok = 'Bestätigen', danger = false } = {}) {
+/** Bestätigung: true = OK, false = Abbrechen-Knopf, null = Dialog geschlossen (✕/Esc). */
+export function confirmDialog(message, { ok = 'Bestätigen', cancel = 'Abbrechen', danger = false } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const m = modal('Bitte bestätigen', html`<p class="pre">${message}</p>
-      <div class="form-actions"><button class="btn" data-close>Abbrechen</button>
+      <div class="form-actions"><button class="btn" data-cancel>${cancel}</button>
       <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${ok}</button></div>`,
-    { onClose: () => { if (!done) resolve(false); } });
+    { onClose: () => { if (!done) resolve(null); } });
     m.el.querySelector('[data-ok]').addEventListener('click', () => { done = true; m.close(); resolve(true); });
+    m.el.querySelector('[data-cancel]').addEventListener('click', () => { done = true; m.close(); resolve(false); });
   });
 }
 
@@ -166,8 +168,11 @@ export const ALERT_TYPES = {
   qualification: 'Nachweis / Qualifikation',
   welfare: 'Keine Rückmeldung',
   absence: 'Abwesenheit',
+  keys: 'Schlüssel offen',
+  manual_entry: 'Nachgetragen',
+  tracker: 'GPS-Tracker',
 };
-export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue' };
+export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue', keys: 'orange', manual_entry: 'gray', tracker: 'purple' };
 export const ROLES = { superadmin: 'Superadmin', branch_admin: 'Filialleiter', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 export const SEVERITY = { info: ['Info', 'gray'], important: ['Wichtig', 'orange'], critical: ['Kritisch', 'red'] };
 export const PLAN_STATUS = {

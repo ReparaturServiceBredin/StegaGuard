@@ -306,4 +306,4 @@ async function afterCheckout(q, shift) {
   return { needsSignature, reportMode, shiftId: shift.id, sendNow: !needsSignature && reportMode !== 'none' };
 }
 
-module.exports = { shiftReportPdf, sendShiftReport, queueReport, flushReports, afterCheckout, orderForShift, monthRows, drawSignature };
+module.exports = { shiftReportPdf, sendShiftReport, queueReport, flushReports, afterCheckout, orderForShift, monthRows, drawSignature, header };

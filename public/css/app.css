@@ -446,3 +446,17 @@ ul.plain.compact li { padding: 4px 0; }
 .shift-list.market li.blocked { opacity: .6; }
 .tab-count:not(:empty) { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 999px; background: var(--brand); color: #fff; font-size: .75rem; line-height: 20px; }
 .chip .abs-flag { display: block; font-style: normal; font-size: .68rem; font-weight: 700; color: var(--red); }
+
+/* ===== Stufe 4: Schlüssel, Terminal ===== */
+.big-btn.keys { background: linear-gradient(135deg, #8a6d1f, #6b5414); text-decoration: none; font-size: 1.15rem; padding: 18px; }
+.big-btn.logbook { background: linear-gradient(135deg, #5b5456, #3a3536); }
+.key-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.key-list li { padding: 8px 0; border-bottom: 1px solid #efeeee; }
+.key-list li:last-child { border-bottom: 0; }
+.key-list .check { display: flex; gap: 10px; align-items: flex-start; }
+.key-list .check input { margin-top: 4px; width: 20px; height: 20px; }
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.stat-row .stat span { color: var(--muted); font-size: .85rem; } .stat-row .stat strong { font-size: 1.6rem; }
+.terminal-link { margin-top: 14px; }
+.terminal-who h3 { margin-top: 0; }
+.keys-view .scan-head { margin: -16px -16px 12px; }

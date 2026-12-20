@@ -24,7 +24,10 @@ const ALERT_TYPES = {
   qualification: 'Qualifikation / Nachweis',
   welfare: 'Keine Rückmeldung (Alleinarbeit)',
   absence: 'Abwesenheit / Krankmeldung',
+  keys: 'Schlüssel nicht übergeben',
+  manual_entry: 'Dienst nachgetragen',
+  tracker: 'GPS-Tracker',
 };
-const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
+const ROLES = { superadmin: 'Superadmin', branch_admin: 'Filialleiter', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 
 module.exports = { fmtMoney, fmtDateTime, fmtDate, fmtTime, fmtHours, SCAN_TYPES, ALERT_TYPES, ROLES };

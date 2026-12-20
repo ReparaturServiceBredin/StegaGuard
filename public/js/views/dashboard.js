@@ -4,7 +4,7 @@ import { html, raw, on, toast, fmtTime, fmtDateTime, fmtDuration, fmtMinutes, AL
 import { createMap, dotIcon } from '../map.js';
 import { openShift } from './protocol.js';
 
-const ALERT_KIND = { outside_radius: 'red', blocked_scan: 'red', missed_control: 'orange', missing_checkout: 'purple', no_show: 'orange', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue' };
+const ALERT_KIND = { outside_radius: 'red', blocked_scan: 'red', missed_control: 'orange', missing_checkout: 'purple', no_show: 'orange', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue', keys: 'orange', manual_entry: 'gray', tracker: 'purple' };
 
 function shiftStatus(s) {
   if (s.overdue_checkout) return { color: '#8e44ad', label: 'Check-out überfällig', kind: 'purple' };

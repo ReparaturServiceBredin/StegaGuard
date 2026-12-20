@@ -36,7 +36,7 @@ const UAS = [
 ];
 
 async function resetAll(t) {
-  await t.query(`TRUNCATE absences, invoices, employee_qualifications, object_required_qualifications, qualification_types, audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
+  await t.query(`TRUNCATE key_handover_items, key_handovers, keys, order_positions, tracker_positions, tracker_devices, absences, invoices, employee_qualifications, object_required_qualifications, qualification_types, audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
     alerts, scans, shifts, planned_shifts, orders, users,
     subcontractor_objects, subcontractor_branches, subcontractors, checkpoints, objects, customers, branches, company
     RESTART IDENTITY CASCADE`);
@@ -515,6 +515,44 @@ async function seed({ log = console.log, now = new Date() } = {}) {
       await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, note, created_by, status) VALUES ($1,'off',$2,$2,'Arzttermin',$1,'requested')`, [U.koch, d(12)]);
       await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, created_by, status, decided_by, decided_at) VALUES ($1,'vacation',$2,$3,$1,'approved',$4,$5)`, [U.becker, d(25), d(30), admin, now]);
       await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, note, created_by, status, decided_at) VALUES ($1,'sick',$2,$3,'Krankmeldung über die App',$1,'approved',$4)`, [U.richter, d(-11), d(-10), new Date(now.getTime() - 11 * 24 * HOUR)]);
+    }
+
+    // ---- Schlüssel & Ausrüstung mit Übergabeprotokoll ----
+    {
+      const sig = (seedN) => ({ w: 600, h: 220, strokes: [Array.from({ length: 40 }, (_, i) => [60 + i * 11, 120 + Math.round(Math.sin((i + seedN) / 3) * 35)]),
+        Array.from({ length: 14 }, (_, i) => [380 + i * 8, 150 - i * 4])] });
+      const mkKey = async (obj, label, code, kind, home) => (await ins(
+        'INSERT INTO keys(object_id, label, code, kind, home) VALUES ($1,$2,$3,$4,$5) RETURNING id', [obj, label, code, kind, home])).id;
+      const K = {
+        general: await mkKey(objects.lager.id, 'Generalschlüssel Halle', 'S-01', 'key', 'Schlüsseltresor Pforte'),
+        tor: await mkKey(objects.lager.id, 'Schlüssel Rolltor Süd', 'S-02', 'key', 'Schlüsseltresor Pforte'),
+        funk: await mkKey(objects.lager.id, 'Funkgerät 1', 'FG-1', 'radio', 'Ladestation Pforte'),
+        alarm: await mkKey(objects.lager.id, 'Alarmkarte / Codeliste', null, 'document', 'Ordner Pforte'),
+        trans: await mkKey(objects.buero.id, 'Transponder Haupteingang', 'T-07', 'card', 'Empfangstresen'),
+        technik: await mkKey(objects.buero.id, 'Schlüsselbund Technikräume', 'B-3', 'key', 'Schlüsselkasten Empfang'),
+        logi: await mkKey(objects.logistik.id, 'Torschlüssel LKW-Einfahrt', 'L-01', 'key', 'Pforte'),
+      };
+      const handover = async (obj, at, from, fromLabel, to, toLabel, toKind, keyIds, signer, note) => {
+        const h = await ins(`INSERT INTO key_handovers(object_id, from_user_id, from_label, to_user_id, to_label, to_kind, signer_name, strokes, note, created_by, created_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [obj, from, fromLabel, to, toLabel, toKind, signer, signer ? JSON.stringify(sig(keyIds[0])) : null, note, from || to || admin, at]);
+        for (const k of keyIds) {
+          const lab = (await t.query('SELECT label, code FROM keys WHERE id = $1', [k])).rows[0];
+          await t.query('INSERT INTO key_handover_items(handover_id, key_id, key_label) VALUES ($1,$2,$3)', [h.id, k, lab.code ? `${lab.label} (${lab.code})` : lab.label]);
+        }
+      };
+      const yStart = new Date(liveStart[U.yilmaz] || now.getTime() - 2 * HOUR);
+      // Gestern: Koch übernimmt aus dem Tresor und übergibt morgens an Yilmaz (mit Unterschrift)
+      await handover(objects.lager.id, new Date(yStart.getTime() - 13 * HOUR), null, 'Aufbewahrung', U.koch, 'Julia Koch', 'employee', [K.general, K.funk], 'Julia Koch', null);
+      await handover(objects.lager.id, new Date(yStart.getTime() + 4 * MIN), U.koch, 'Julia Koch', U.yilmaz, 'Kemal Yilmaz', 'employee', [K.general, K.funk], 'Kemal Yilmaz', 'Bund vollständig, Funkgerät geladen');
+      await t.query('UPDATE keys SET holder_user_id = $2, held_since = $3 WHERE id = ANY($1::int[])', [[K.general, K.funk], U.yilmaz, new Date(yStart.getTime() + 4 * MIN)]);
+      // Büro: Transponder bei Fischer, Technikschlüssel an den Hausmeister ausgegeben
+      const fStart = new Date(liveStart[U.fischer] || now.getTime() - HOUR);
+      await handover(objects.buero.id, new Date(fStart.getTime() + 3 * MIN), null, 'Aufbewahrung', U.fischer, 'Anna Fischer', 'employee', [K.trans], 'Anna Fischer', null);
+      await t.query('UPDATE keys SET holder_user_id = $2, held_since = $3 WHERE id = $1', [K.trans, U.fischer, new Date(fStart.getTime() + 3 * MIN)]);
+      const hm = new Date(now.getTime() - 2 * 24 * HOUR - 5 * HOUR);
+      await handover(objects.buero.id, hm, U.schneider, 'Markus Schneider', null, 'H. Schmid (Hausmeister)', 'external', [K.technik], 'H. Schmid', 'Für Wartung Heizungsanlage, Rückgabe nach Abschluss');
+      await t.query('UPDATE keys SET holder_name = $2, held_since = $3 WHERE id = $1', [K.technik, 'H. Schmid (Hausmeister)', hm]);
     }
 
     // Quittierter Notruf als Beispiel

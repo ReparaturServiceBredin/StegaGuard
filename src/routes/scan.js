@@ -64,6 +64,10 @@ router.get('/my/status', EMP, async (req, res) => {
           AND (i.category = 'Übergabe' OR i.severity <> 'info')
         ORDER BY i.created_at DESC LIMIT 5`, [s.object_id, s.id]);
     shift.incidentCount = (await db.one('SELECT count(*)::int AS n FROM incidents WHERE shift_id = $1', [s.id])).n;
+    const k = await db.one(`SELECT count(*)::int AS total, count(*) FILTER (WHERE holder_user_id = $2)::int AS mine
+      FROM keys WHERE object_id = $1 AND active`, [s.object_id, req.user.id]);
+    shift.keysTotal = k.total;
+    shift.keysMine = k.mine;
   }
   const next = await db.one(
     `SELECT p.id, p.starts_at, p.ends_at, o.name AS object_name, o.address AS object_address FROM planned_shifts p JOIN objects o ON o.id = p.object_id

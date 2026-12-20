@@ -1,9 +1,10 @@
 // Mobil-Ansicht für Wachpersonal: Dienststatus, QR-Scan mit GPS, Kontrollgänge, Historie
 import { get, post } from '../api.js';
-import { html, raw, toast, noHttpsNotice, on, modal, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge, isoDate } from '../ui.js';
+import { html, raw, toast, noHttpsNotice, on, modal, confirmDialog, formData, submitting, loadScript, fmtTime, fmtDateTime, fmtDate, fmtHours, fmtDuration, fmtMinutes, SCAN_TYPES, emptyState, badge, isoDate } from '../ui.js';
 import { router, logout, start, state } from '../app.js';
 import { accountView } from './shared.js';
 import { terminalView } from './terminal.js';
+import { myKeysView } from './keys.js';
 import { planView, logbookView, signoffView, sosView } from './employee-extra.js';
 
 let root;
@@ -42,6 +43,7 @@ export function mountEmployee(app, user) {
     [/^\/logbook$/, () => logbookView(root)],
     [/^\/signoff\/(\d+)$/, (id) => signoffView(root, id)],
     [/^\/sos$/, () => sosView(root, me)],
+    [/^\/keys$/, () => myKeysView(root)],
     [/^\/terminal$/, () => terminalView(root, me)],
     [/^\/terminal\/scan\/(check_in|check_out|control)$/, (a) => terminalScan(root, a)],
     [/^\/account$/, () => accountView(root, me)],
@@ -115,6 +117,7 @@ async function home() {
       <div class="btn-stack">
         <button class="big-btn control" data-go="control"><span class="big-ico">⟳</span>Kontrollscan</button>
         <a class="big-btn logbook" href="#/logbook"><span class="big-ico">📓</span>Wachbuch${s.incidentCount ? ` (${s.incidentCount})` : ''}</a>
+        ${s.keysTotal ? html`<a class="big-btn keys" href="#/keys"><span class="big-ico">🔑</span>Schlüssel${s.keysMine ? ` (${s.keysMine} bei mir)` : ''}</a>` : ''}
         <button class="big-btn stop" data-go="check_out"><span class="big-ico">■</span>Dienst beenden</button>
       </div>
       ${s.requireSignature ? html`<p class="muted small center">✍️ Nach Dienstende unterschreibt der Kunde den Leistungsnachweis auf diesem Handy.</p>` : ''}
@@ -124,7 +127,14 @@ async function home() {
         <p class="muted small center">Benachrichtigungen sind im Browser blockiert. Erinnerungen erscheinen nur in der geöffneten App.</p>` : ''}
       ${s.controlIntervalMin ? html`<p class="muted small center">Hinweis: Erinnerungen funktionieren zuverlässig, solange StegaGuard geöffnet ist (Bildschirm an).</p>` : ''}
     </section>`);
-  on(root, 'click', '[data-go]', (e, b) => { location.hash = `#/scan/${b.dataset.go}`; });
+  on(root, 'click', '[data-go]', async (e, b) => {
+    if (b.dataset.go === 'check_out' && s.keysMine) {
+      const go = await confirmDialog(`Sie haben noch ${s.keysMine} Schlüssel/Ausrüstung dieses Objekts. Bitte vor Dienstende an die Ablösung oder in die Aufbewahrung übergeben.`, { ok: 'Jetzt übergeben', cancel: 'Trotzdem beenden' });
+      if (go === null) return;
+      if (go) { location.hash = '#/keys'; return; }
+    }
+    location.hash = `#/scan/${b.dataset.go}`;
+  });
   const nb = root.querySelector('#notif');
   if (nb) nb.onclick = async () => {
     const p = await Notification.requestPermission();

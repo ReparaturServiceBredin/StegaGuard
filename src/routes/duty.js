@@ -200,3 +200,4 @@ router.get('/sos/:id', EMP, async (req, res) => {
 
 module.exports = router;
 module.exports.CATEGORIES = CATEGORIES;
+module.exports.validStrokes = validStrokes;

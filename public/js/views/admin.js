@@ -26,6 +26,7 @@ export function mountAdmin(app, me) {
     ['/qr-print', '🖨️', 'QR-Druckansicht'],
     ['/terminal', '📟', 'Stempel-Terminal'],
     sup && ['/audit', '🧾', 'Audit-Log'],
+    sup && ['/trackers', '📡', 'GPS-Tracker'],
     sup && ['/settings', '⚙️', 'Einstellungen'],
     ['/account', '👤', 'Mein Konto'],
   ];
@@ -87,6 +88,7 @@ export function mountAdmin(app, me) {
     [/^\/audit$/, lazy('./manage.js', 'auditView')],
     [/^\/qr-print$/, lazy('./manage.js', 'qrPrintView')],
     [/^\/keys$/, lazy('./keys.js', 'keysAdminView')],
+    [/^\/trackers$/, lazy('./trackers.js', 'trackersView')],
     [/^\/terminal$/, lazy('./terminal.js', 'terminalView')],
     [/^\/terminal\/scan\/(check_in|check_out|control)$/, async (a) => (await import('./employee.js')).terminalScan(main, a)],
     [/^\/account$/, () => accountView(main, me)],

@@ -36,7 +36,7 @@ export async function customersView(main, me) {
         <tbody>${customers.map((c) => html`<tr><td><strong>${c.name}</strong><br><small class="muted">${c.address || ''}</small></td>
           <td>${c.contact_name || ''}<br><small>${c.phone || ''}</small></td><td><small>${c.report_email || c.email || html`<span class="txt-red">keine E-Mail</span>`}</small></td>
           <td><small>${c.object_names || '–'}</small></td><td class="num">${c.portal_users}</td>
-          <td>${c.active ? badge('aktiv', 'green') : badge('inaktiv', 'gray')}</td>
+          <td>${c.active ? badge('aktiv', 'green') : badge('inaktiv', 'gray')}${c.invoice_mode === 'monthly' ? badge('Rechnung monatlich', 'blue') : c.invoice_mode === 'per_event' ? badge('Rechnung je Veranstaltung', 'blue') : ''}</td>
           <td class="actions"><button class="btn btn-sm" data-cedit="${c.id}">Bearbeiten</button><button class="btn btn-sm btn-danger-outline" data-cdel="${c.id}">✕</button></td></tr>`)}</tbody></table></div>`
         : emptyState('Noch keine Kunden.'));
     } else {
@@ -63,6 +63,9 @@ export async function customersView(main, me) {
     <label>E-Mail<input type="email" name="email" value="${c.email || ''}"></label>
     <label>Berichte an (E-Mail, mehrere mit Komma)<input name="report_email" value="${c.report_email || ''}" placeholder="leer = E-Mail oben"></label>
     <label class="span2">Adresse<input name="address" value="${c.address || ''}"></label>
+    <label>Rechnungen<select name="invoice_mode">${opt('manual', 'manuell erstellen', c.invoice_mode || 'manual')}${opt('monthly', 'monatlich automatisch', c.invoice_mode)}${opt('per_event', 'je Veranstaltung automatisch', c.invoice_mode)}</select></label>
+    <label>Debitorennummer (DATEV)<input type="number" name="debitor_no" min="1" value="${c.debitor_no ?? ''}" placeholder="automatisch"></label>
+    <label class="check span2"><input type="checkbox" name="invoice_auto_send" ${c.invoice_auto_send ? 'checked' : ''}> automatische Rechnungen ohne Freigabe sofort per E-Mail senden (sonst Entwurf zur Prüfung)</label>
     <label class="span2">Notizen (intern)<textarea name="notes" rows="2">${c.notes || ''}</textarea></label>
     <label class="check span2"><input type="checkbox" name="active" ${c.active ? 'checked' : ''}> aktiv</label>`,
   (d) => (c.id ? put(`/customers/${c.id}`, d) : post('/customers', d)), reload);

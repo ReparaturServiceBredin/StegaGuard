@@ -555,6 +555,97 @@ async function seed({ log = console.log, now = new Date() } = {}) {
       await t.query('UPDATE keys SET holder_name = $2, held_since = $3 WHERE id = $1', [K.technik, 'H. Schmid (Hausmeister)', hm]);
     }
 
+    // ---- Veranstaltungen mit Positionen ----
+    const dayStr = (offset) => new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(new Date(now.getTime() + offset * 24 * HOUR));
+    const mkEvent = async (key, title, from, to, rate, positions, extra = {}) => {
+      const pos0 = positions[0];
+      const id = (await ins(
+        `INSERT INTO orders(object_id, title, valid_from, valid_to, scope, instructions, hourly_rate, report_mode, require_signature, weekdays, start_time, end_time, headcount, kind)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'shift',$8,'{1,2,3,4,5,6,7}',$9,$10,$11,'event') RETURNING id`,
+        [objects[key].id, title, from, to, extra.scope || null, extra.instructions || null, rate, !!extra.sign, pos0[2], pos0[3], positions.reduce((n, x) => n + x[1], 0)])).id;
+      for (const [i, [ptitle, n, st, en, prate]] of positions.entries()) {
+        await t.query('INSERT INTO order_positions(order_id, title, headcount, start_time, end_time, hourly_rate, sort) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, ptitle, n, st, en, prate ?? null, i]);
+      }
+      await generateForOrder(t, id, from, to);
+      return id;
+    };
+    // Vergangene Veranstaltung: komplett gelaufen und ausgestempelt -> wird automatisch abgerechnet (Entwurf)
+    const evPast = await mkEvent('logistik', 'Tag der offenen Tür LogiPark', dayStr(-4), dayStr(-4), 29.5, [
+      ['Einlass', 2, '09:30', '17:30', 31], ['Parkplatzeinweisung', 2, '09:00', '16:00'], ['Einsatzleitung', 1, '08:30', '18:00', 36],
+    ], { scope: 'Einlasskontrolle, Parkplatzeinweisung und Einsatzleitung beim Tag der offenen Tür.' });
+    {
+      const crew = [U.richter, U.koch, U.hoffmann, U.schneider, U.becker];
+      const ps = (await t.query('SELECT id, starts_at, ends_at FROM planned_shifts WHERE order_id = $1 ORDER BY position_id, starts_at, id', [evPast])).rows;
+      for (const [i, p] of ps.entries()) {
+        const u = crew[i % crew.length];
+        const late = i === 1 ? 7 * MIN : 0;
+        const s0 = new Date(new Date(p.starts_at).getTime() - 5 * MIN + late);
+        const s1 = new Date(new Date(p.ends_at).getTime() + (i % 2 ? 4 : 11) * MIN);
+        const sub = (await t.query('SELECT subcontractor_id FROM users WHERE id = $1', [u])).rows[0].subcontractor_id;
+        await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [p.id, u]);
+        const sid = (await t.query(`INSERT INTO shifts(user_id, subcontractor_id, object_id, started_at, ended_at, planned_shift_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+          [u, sub, objects.logistik.id, s0, s1, p.id])).rows[0].id;
+        for (const [type, at] of [['check_in', s0], ['check_out', s1]]) {
+          const g = position(objects.logistik, false);
+          await t.query(`INSERT INTO scans(shift_id, user_id, object_id, type, created_at, lat, lng, accuracy_m, distance_m, inside_geofence, user_agent)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE,$10)`, [sid, u, objects.logistik.id, type, at, g.lat, g.lng, g.accuracy, Math.round(g.distance), UAS[i % UAS.length]]);
+        }
+        count++;
+      }
+    }
+    // Kommende Veranstaltung: teilweise besetzt
+    const evNext = await mkEvent('buero', 'Firmenjubiläum Neckarbogen (Abendveranstaltung)', dayStr(6), dayStr(6), 32, [
+      ['Einlass & Gästeliste', 2, '17:00', '23:00'], ['Ordner Saal', 3, '18:00', '00:30'], ['Garderobe/Parkhaus', 1, '17:30', '23:30', 28], ['Einsatzleitung', 1, '16:30', '01:00', 38],
+    ], { scope: 'Einlass mit Gästeliste, Saalordner, Parkhaus und Einsatzleitung beim 25-jährigen Firmenjubiläum.',
+      instructions: 'Dresscode: schwarzer Anzug. Treffpunkt Haupteingang 30 Min. vor Beginn. Gästeliste liegt beim Empfang.', sign: true });
+    {
+      // Nur Personal einplanen, das zu der Zeit frei ist (inkl. 11 Std. Ruhezeit); einige Positionen bleiben offen
+      const ps = (await t.query('SELECT id, starts_at, ends_at FROM planned_shifts WHERE order_id = $1 ORDER BY position_id, starts_at, id', [evNext])).rows;
+      const pool = [U.schneider, U.hoffmann, U.becker, U.richter, U.koch, U.fischer, U.yilmaz];
+      const leaveOpen = new Set([2, 4, 6]);
+      for (const [i, p] of ps.entries()) {
+        if (leaveOpen.has(i)) continue;
+        for (const u of pool) {
+          const busy = (await t.query(`SELECT 1 FROM planned_shifts WHERE user_id = $1
+              AND starts_at < $3::timestamptz + interval '11 hours' AND ends_at > $2::timestamptz - interval '11 hours' LIMIT 1`, [u, p.starts_at, p.ends_at])).rows[0];
+          if (!busy) { await t.query('UPDATE planned_shifts SET user_id = $2 WHERE id = $1', [p.id, u]); break; }
+        }
+      }
+    }
+    await t.query(`UPDATE customers SET invoice_mode = 'per_event' WHERE id = (SELECT customer_id FROM objects WHERE id = $1)`, [objects.logistik.id]);
+    await t.query(`UPDATE customers SET invoice_mode = 'monthly' WHERE id = (SELECT customer_id FROM objects WHERE id = $1)`, [objects.lager.id]);
+
+    // ---- GPS-Tracker ----
+    {
+      const mkDev = async (name, ident, user) => (await t.query(
+        'INSERT INTO tracker_devices(name, identifier, token, user_id) VALUES ($1,$2,$3,$4) RETURNING id', [name, ident, config.randomToken(24), user])).rows[0].id;
+      const d1 = await mkDev('Tracker 1 (GT06)', '864893030512001', U.yilmaz);
+      const d2 = await mkDev('Tracker 2 (GT06)', '864893030512002', U.becker);
+      await mkDev('Tracker 3 (Reserve, Büro)', '864893030512003', null);
+      await t.query('UPDATE company SET tracker_webhook_token = $1 WHERE id = 1', [config.randomToken(32)]);
+      // Rundgang um das Objekt (alle 5 Min. eine Position), nur während des laufenden Dienstes
+      const track = async (dev, user, o, minutesBack, battery0) => {
+        const sh = (await t.query('SELECT id, started_at FROM shifts WHERE user_id = $1 AND ended_at IS NULL', [user])).rows[0];
+        if (!sh) return;
+        const start = Math.max(new Date(sh.started_at).getTime() + 3 * MIN, now.getTime() - minutesBack * MIN);
+        let i = 0;
+        let last = null;
+        for (let at = start; at <= now.getTime() - MIN; at += 5 * MIN, i++) {
+          const ang = (i % 12) / 12 * 2 * Math.PI;
+          const r = (o.radius || 150) * 0.55;
+          const lat = o.lat + (r * Math.cos(ang)) / 111320 + ((i * 7919) % 11 - 5) * 0.000004;
+          const lng = o.lng + (r * Math.sin(ang)) / (111320 * Math.cos(o.lat * Math.PI / 180)) + ((i * 104729) % 11 - 5) * 0.000004;
+          const bat = Math.max(5, battery0 - i * 0.4);
+          await t.query(`INSERT INTO tracker_positions(device_id, user_id, shift_id, recorded_at, received_at, lat, lng, accuracy_m, speed_kmh, battery)
+            VALUES ($1,$2,$3,$4,$4,$5,$6,$7,$8,$9)`, [dev, user, sh.id, new Date(at), lat, lng, 6 + (i % 4), i % 3 ? 4.2 : 0, bat]);
+          last = { at, bat };
+        }
+        if (last) await t.query('UPDATE tracker_devices SET last_seen_at = $2, last_battery = $3, last_in_shift = TRUE WHERE id = $1', [dev, new Date(last.at), last.bat]);
+      };
+      await track(d1, U.yilmaz, objects.lager, 135, 82);
+      await track(d2, U.becker, objects.baustelle, 90, 41);
+    }
+
     // Quittierter Notruf als Beispiel
     {
       const at = new Date(now.getTime() - 5 * 24 * HOUR - 3 * HOUR);
@@ -568,6 +659,8 @@ async function seed({ log = console.log, now = new Date() } = {}) {
       [admin, JSON.stringify({ shifts: count })]);
     log(`Demo-Daten angelegt: ${count} Dienste.`);
   });
+  // Rechnungsautomatik einmal laufen lassen: die vergangene Veranstaltung liegt danach als Entwurf zur Freigabe bereit
+  await require('../services/invoicing').runPerEvent();
 }
 
 module.exports = { seed, resetAll };

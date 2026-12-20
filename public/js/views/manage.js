@@ -229,6 +229,20 @@ export async function settingsView(main, me) {
       <label>Bank<input name="bank_name" value="${s.bank_name || ''}"></label>
       <label>IBAN<input name="iban" value="${s.iban || ''}"></label>
       <label>BIC<input name="bic" value="${s.bic || ''}"></label>
+      <h3 class="span2">Rechnungsautomatik, Zahlungserinnerung &amp; DATEV</h3>
+      <label>Monatsrechnungen erstellen am … Tag des Folgemonats<input type="number" name="auto_invoice_day" min="1" max="28" value="${s.auto_invoice_day}" required></label>
+      <label class="check"><input type="checkbox" name="reminders_enabled" ${s.reminders_enabled ? 'checked' : ''}> Zahlungserinnerungen automatisch per E-Mail senden</label>
+      <label>Erinnerung … Tage nach Fälligkeit (und im selben Abstand erneut)<input type="number" name="reminder_after_days" min="1" max="60" value="${s.reminder_after_days}" required></label>
+      <label>Höchstens … Erinnerungen je Rechnung<input type="number" name="reminder_max" min="0" max="5" value="${s.reminder_max}" required></label>
+      <label>DATEV-Beraternummer<input name="datev_consultant_no" value="${s.datev_consultant_no || ''}" inputmode="numeric" maxlength="7"></label>
+      <label>DATEV-Mandantennummer<input name="datev_client_no" value="${s.datev_client_no || ''}" inputmode="numeric" maxlength="5"></label>
+      <label>Erlöskonto (SKR03: 8400 = 19 % USt)<input name="datev_revenue_account" value="${s.datev_revenue_account}" inputmode="numeric" maxlength="8"></label>
+      <label>Debitorennummern ab (wenn beim Kunden keine eingetragen)<input type="number" name="datev_debitor_start" min="10000" value="${s.datev_debitor_start}"></label>
+      <p class="span2 muted small">Welche Kunden automatisch abgerechnet werden, stellen Sie unter Abrechnung → Kundenrechnungen bzw. beim Kunden ein. Konten und Nummernkreis bitte mit dem Steuerberater abstimmen.</p>
+      <h3 class="span2">Notfall-Stempeln &amp; GPS-Tracker</h3>
+      <label class="check span2"><input type="checkbox" name="proxy_scan_enabled" ${s.proxy_scan_enabled ? 'checked' : ''}> Mitarbeiter dürfen mit Stempel-PIN am Handy eines Kollegen ein-/ausstempeln (z. B. bei leerem Akku)</label>
+      <label class="check"><input type="checkbox" name="tracker_enabled" ${s.tracker_enabled ? 'checked' : ''}> GPS-Tracker-Schnittstelle aktiv</label>
+      <label>Tracker-Positionen löschen nach … Tagen<input type="number" name="tracker_retention_days" min="1" max="365" value="${s.tracker_retention_days}" required></label>
       <div class="form-actions span2"><button class="btn btn-primary" type="submit">Speichern</button></div>
     </form></div>
     ${me.demoMode ? html`<div class="card danger-zone"><h2>Demo-Modus</h2>

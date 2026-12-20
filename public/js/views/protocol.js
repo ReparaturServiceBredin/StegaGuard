@@ -154,7 +154,7 @@ export async function openShift(id, me, onChange) {
         ${s.control_interval_min ? html`<dt>Kontrollintervall</dt><dd>alle ${s.control_interval_min} Min.</dd>` : ''}
         ${s.manual ? html`<dt>Nachtrag</dt><dd>${badge('ohne Scan nachgetragen', 'orange')} ${s.manual_reason}</dd>` : s.note ? html`<dt>Notiz</dt><dd>${s.note}</dd>` : ''}
       </dl>
-      <div id="smap" class="map map-sm"></div>
+      <div id="smap" class="map map-sm"></div><p id="tracknote" class="muted small"></p>
       <h3>Scans</h3>
       <div class="table-wrap"><table class="table table-sm"><thead><tr><th>Zeit</th><th>Art</th><th>Kontrollpunkt</th><th class="num">Entf.</th><th class="num">GPS ±</th><th>Koordinaten</th><th>Gerät</th></tr></thead>
       <tbody>${s.scans.map((x) => html`<tr class="${x.inside_geofence ? '' : 'row-bad'}"><td>${fmtDateTime(x.created_at)}</td><td>${SCAN_TYPES[x.type]}</td><td>${x.checkpoint_name || '–'}</td>
@@ -207,6 +207,19 @@ export async function openShift(id, me, onChange) {
       if (x.accuracy_m) L.circle([x.lat, x.lng], { radius: x.accuracy_m, color: c, weight: 0.5, fillOpacity: 0.05 }).addTo(map);
       pts.push([x.lat, x.lng]);
     });
+    // Wegstrecke vom GPS-Tracker (nur während des Dienstes aufgezeichnet)
+    const tr = await get(`/shifts/${s.id}/track`).catch(() => ({ points: [] }));
+    if (tr.points.length) {
+      const line = tr.points.map((p) => [p.lat, p.lng]);
+      L.polyline(line, { color: '#c8102e', weight: 3, opacity: 0.8 }).addTo(map)
+        .bindPopup(String(html`📡 ${tr.points[0].device_name}: ${tr.points.length} Positionen<br>${fmtTime(tr.points[0].recorded_at)}–${fmtTime(tr.points[tr.points.length - 1].recorded_at)} Uhr`));
+      const lastP = tr.points[tr.points.length - 1];
+      L.circleMarker([lastP.lat, lastP.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#c8102e', fillOpacity: 1 }).addTo(map)
+        .bindPopup(String(html`Letzte Tracker-Position ${fmtTime(lastP.recorded_at)} Uhr${lastP.battery != null ? ` · Akku ${Math.round(lastP.battery)} %` : ''}`));
+      pts.push(...line);
+      const note = m.el.querySelector('#tracknote');
+      if (note) note.textContent = `📡 Wegstrecke vom GPS-Tracker „${tr.points[0].device_name}“ (${tr.points.length} Positionen, rote Linie).`;
+    }
     map.invalidateSize();
     map.fitBounds(pts, { padding: [25, 25], maxZoom: 17 });
   } catch {}

@@ -153,10 +153,14 @@ test('Monatsrechnung als Entwurf, verwerfen, Sammelfreigabe', async () => {
   assert.strictEqual(await h.db.one('SELECT id FROM invoices WHERE id = $1', [draftId]), null);
   r = await a.post('/api/billing/invoices').send({ customer_id: buero.customer_id, month, draft: true, force: true });
   assert.strictEqual(r.status, 201);
+  // Seed legt für die vergangene Veranstaltung (Kunde „je Veranstaltung“) bereits einen Entwurf an
+  const nDrafts = (await h.db.one(`SELECT count(*)::int AS n FROM invoices WHERE status = 'draft'`)).n;
+  assert.ok(nDrafts >= 2);
   mailer.clearLog();
   r = await a.post('/api/billing/invoices/issue-all').send({ send: true });
-  assert.strictEqual(r.body.issued, 1);
-  assert.strictEqual(r.body.sent, 1);
+  assert.strictEqual(r.body.issued, nDrafts);
+  assert.strictEqual(r.body.sent, nDrafts, JSON.stringify(r.body.errors));
+  assert.strictEqual((await h.db.one(`SELECT count(*)::int AS n FROM invoices WHERE status = 'draft'`)).n, 0);
   // Kundendaten mit Abrechnungsmodus speichern
   const c = (await a.get('/api/customers')).body.find((x) => x.id === buero.customer_id);
   r = await a.put(`/api/customers/${c.id}`).send({ ...c, invoice_mode: 'monthly', invoice_auto_send: true, debitor_no: 12345 });
@@ -172,6 +176,11 @@ test('Monatsrechnung als Entwurf, verwerfen, Sammelfreigabe', async () => {
 });
 
 test('GPS-Tracker: Empfang nur im Dienst, OsmAnd und Traccar, SOS, Akku, Karte, Wegstrecke, Löschfrist', async () => {
+  // Demo-Tracker aus dem Seed vorher prüfen und entfernen, damit die Zählungen eindeutig sind
+  const seeded = await h.db.one(`SELECT count(*)::int AS n FROM tracker_positions p JOIN shifts s ON s.id = p.shift_id WHERE s.ended_at IS NULL AND p.recorded_at >= s.started_at`);
+  assert.ok(seeded.n > 10, 'Seed enthält Tracker-Positionen laufender Dienste');
+  await h.db.query('DELETE FROM tracker_devices');
+  await h.db.query('UPDATE company SET tracker_webhook_token = NULL');
   const a = await h.login('admin');
   const yilmaz = await uid('k.yilmaz'); // im Dienst
   const schneider = await uid('m.schneider'); // nicht im Dienst

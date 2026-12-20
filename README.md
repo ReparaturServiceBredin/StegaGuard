@@ -219,6 +219,14 @@ Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich reg
 
 ## Demo-Modus
 
+**Stufe 4 (Notfall-Stempeln, Filialleiter, Schlüssel, Veranstaltungen, Rechnungsautomatik, GPS-Tracker):**
+- **Akku leer?** Mitarbeiter stempeln mit ihrer **Stempel-PIN** am Handy eines Kollegen („Für einen Kollegen stempeln“) oder am Filial-Tablet (Menü **Stempel-Terminal**). Alle Demo-Mitarbeiter außer `l.wagner` haben die PIN `2468`. Ohne Handy und ohne Kollegen trägt die Leitstelle den Dienst unter **Protokoll → Dienst nachtragen** mit Pflicht-Begründung nach. Im Protokoll ist er als „nachgetragen“ bzw. „Ersatzgerät“ markiert.
+- **Filialleiterin** `filiale.hn` (Claudia Weber) sieht nur die Filiale Heilbronn: Objekte, eigenes Personal, Dienstplan, Wachbuch, Schlüssel.
+- **Schlüssel & Ausrüstung** (Menü und in der Mitarbeiter-App): Wer hat welchen Schlüssel, Übergabe mit Unterschrift am Handy, Übergabeprotokoll als PDF. Wer mit Schlüsseln ausstempelt, wird gewarnt.
+- **Veranstaltungen** (Kunden & Aufträge → Art „Veranstaltung“): Positionen wie „2× Einlass 17–23 Uhr“ mit eigenem Stundensatz. Daraus entstehen Schichten im Dienstplan, und es gibt eine **Einsatzliste** als PDF. In der Demo: „Firmenjubiläum Neckarbogen“ (in 6 Tagen, teilweise besetzt) und der vergangene „Tag der offenen Tür LogiPark“.
+- **Rechnungsautomatik** (Abrechnung → Kundenrechnungen): pro Kunde „monatlich automatisch“ oder „je Veranstaltung automatisch“. Rechnungen landen als **Entwurf zur Freigabe** (oder gehen auf Wunsch sofort raus). Dazu kommen automatische **Zahlungserinnerungen** und der **DATEV-Export** (Buchungsstapel EXTF). In der Demo liegt die Rechnung für den Tag der offenen Tür als Entwurf bereit.
+- **GPS-Tracker** (Menü): Kemal Yilmaz und Tobias Becker tragen in der Demo einen Tracker. Ihre aktuelle Position erscheint auf der Karte, die Wegstrecke ist beim Dienst zu sehen (rote Linie).
+
 **Stufe 3 (Alleinarbeit, Abwesenheiten, Schichtbörse):** In der Lagerhalle Müller (alle 30 Min.) und im Logistikzentrum (alle 45 Min.) fragt die App den Mitarbeiter regelmäßig „Alles in Ordnung?“. Bleibt die Antwort aus, schlägt der Server nach der Kulanzzeit (Einstellungen, Standard 5 Min.) Alarm in der Leitstelle, mit dem letzten Scan-Standort. Unter **Personal & §34a → Abwesenheiten** warten die Anträge von Anna Fischer (Urlaub) und Julia Koch (Frei-Wunsch) auf Freigabe. Unter **Plan** sieht jeder Mitarbeiter in der App die **Schichtbörse** mit offenen Schichten, die er nach Prüfung von Ruhezeit und Nachweisen übernehmen kann.
 
 Neu in der Demo (nach dem Update einmal **Einstellungen → Demo-Daten zurücksetzen**): Unter **Personal & §34a** hat Anna Fischer einen bald ablaufenden Ersthelfer-Nachweis, bei Lukas Wagner ist er abgelaufen, deshalb ist seine geplante Schicht im Logistikzentrum im Dienstplan rot markiert. Unter **Abrechnung** stehen Lohnliste, Subunternehmer-Abrechnung und Kundenrechnungen für den laufenden Monat. Erstellt man dort eine Rechnung für „Müller Logistik GmbH“, sieht sie der Zugang `kunde.mueller` sofort im Kundenportal.
@@ -227,7 +235,7 @@ Die Zuschlagssätze (Standard: Nacht 22–6 Uhr +25 %, Sonntag +50 %, Feiertag +
 
 - Demo-Daten: 1 Hauptfirma, 2 Filialen (Heilbronn, Neckarsulm), 4 Objekte mit echten Koordinaten in der Region Heilbronn, 2 Subunternehmer, 8 Mitarbeiter, Protokolle der letzten 14 Tage inkl. Warnungen sowie 4 aktuell laufende Dienste.
 - Dazu: 4 Kunden mit Aufträgen (Schichtmuster), Dienstplan der letzten 14 und nächsten 7 Tage (inkl. einer offenen Schicht, einem Nichtantritt und einer Verspätung), Wachbuch-Einträge mit Übergaben, unterschriebene Leistungsnachweise und ein quittierter Notruf.
-- Zugänge (Passwort jeweils `Demo2026!`): `admin` (Superadmin), `nordwacht` und `neckarsec` (Subunternehmer-Admins), `m.schneider`, `a.fischer`, `t.becker`, `s.hoffmann` (Hauptfirma), `k.yilmaz`, `j.koch`, `l.wagner`, `d.richter` (Subunternehmer), `kunde.mueller` (Kundenportal Müller Logistik).
+- Zugänge (Passwort jeweils `Demo2026!`): `admin` (Superadmin), `filiale.hn` (Filialleiterin Heilbronn), `nordwacht` und `neckarsec` (Subunternehmer-Admins), `m.schneider`, `a.fischer`, `t.becker`, `s.hoffmann` (Hauptfirma), `k.yilmaz`, `j.koch`, `l.wagner`, `d.richter` (Subunternehmer), `kunde.mueller` (Kundenportal Müller Logistik).
 - `m.schneider` hat einen Bürodienst von gestern, bei dem die **Kundenunterschrift** noch fehlt: auf der Startseite antippen und am Handy unterschreiben (funktioniert auch ohne HTTPS).
 - **QR-Druckansicht** (Menü): Test-QR-Codes am Bildschirm zeigen und mit dem Handy (als Mitarbeiter angemeldet) scannen. Wer nicht in Heilbronn ist, sieht dabei die Markierung „Außerhalb des Radius“, also genau das Verhalten aus dem Echtbetrieb.
 - **Einstellungen → Demo-Daten zurücksetzen** stellt den Auslieferungszustand wieder her.
@@ -257,9 +265,19 @@ Die Zuschlagssätze (Standard: Nacht 22–6 Uhr +25 %, Sonntag +50 %, Feiertag +
 | Abwesenheiten | Urlaub/Frei beantragen, Krankmeldung in der App (gilt sofort), Freigabe durch Leitstelle/Sub-Admin; betroffene Schichten werden automatisch freigegeben, Dienstplan warnt bei Einplanung |
 | Schichtbörse | offene Schichten in der App mit einem Tippen übernehmen; Ruhezeit, Überschneidung, Abwesenheit und §34a-Nachweise werden geprüft, abschaltbar in den Einstellungen |
 | Erscheinungsbild | Firmenlogo in App, PDFs und App-Icon (`public/brand/logo.png`, `logo-light.png` für dunkle Flächen; eigenes PDF-Logo per Umgebungsvariable `BRAND_LOGO`), Farben Schwarz/Rot/Weiß |
+| Notfall-Stempeln | Stempel-PIN je Mitarbeiter (4–6 Ziffern, Sperre nach 5 Fehlversuchen); Stempeln am Kollegen-Handy oder Filial-Tablet mit Einmal-Ticket, GPS des Ersatzgeräts; Nachtrag durch Leitstelle/Filialleiter mit Begründung; alles im Protokoll und Audit-Log gekennzeichnet |
+| Filialleiter | eigene Rolle: verwaltet Objekte, Personal, Dienstplan und Schlüssel seiner Filiale |
+| Schlüssel & Ausrüstung | Schlüssel, Karten, Funkgeräte je Objekt; Übernahme, Übergabe an Kollegen/Externe/Tresor mit Unterschrift; Protokoll-PDF; Warnung beim Ausstempeln mit Schlüsseln |
+| Veranstaltungen | Auftragsart „Veranstaltung“ mit Positionen (Anzahl, Zeiten, Stundensatz je Position), Schichten je Position und Tag, Einsatzliste als PDF, Rechnung je Veranstaltung |
+| Rechnungsautomatik | monatlich oder je Veranstaltung (sobald alle Dienste ausgestempelt sind); Entwurf zur Freigabe oder sofortiger Versand; Sammelfreigabe; automatische Zahlungserinnerungen; DATEV-Buchungsstapel (EXTF) für den Steuerberater |
+| GPS-Tracker | Schnittstelle für eigene Tracker: OsmAnd-Protokoll direkt (Traccar-Client-App, HTTP-Tracker) oder über einen Traccar-Server (GT06, Teltonika …); Positionen **nur während des Dienstes**, eigene Löschfrist, Live-Karte, Wegstrecke je Dienst, SOS-Taste und Akkuwarnung |
 | Notruf | SOS-Knopf in der App: Anruf 112/110/Einsatzleitung, Alarm mit Standort an die Leitstelle (rotes Vollbild-Banner mit Ton, Quittierung wird dem Mitarbeiter angezeigt) |
 
 **Hinweis zu Erinnerungen:** Kontrollgang-Erinnerungen werden von der geöffneten App ausgelöst. Läuft der Browser im Hintergrund oder ist der Bildschirm aus, können Handys sie verzögern. Echte Push-Nachrichten (Web Push) wären eine mögliche Erweiterung.
+
+**GPS-Tracker einrichten:** Unter **GPS-Tracker** ein Gerät anlegen (Geräte-ID = IMEI) und einem Mitarbeiter zuordnen. Geräte mit HTTP-Upload und die kostenlose App „Traccar Client“ bekommen die unter „Einrichten“ angezeigte Adresse. Für Tracker mit eigenem Protokoll den kostenlosen [Traccar-Server](https://www.traccar.org/) installieren und in dessen `traccar.xml` die auf der Tracker-Seite angezeigten `forward.*`-Zeilen eintragen. Vor dem Einsatz die Mitarbeiter schriftlich informieren und, falls vorhanden, den Betriebsrat beteiligen (§ 87 Abs. 1 Nr. 6 BetrVG).
+
+**Hinweis Rechnungen/DATEV:** Ob vollautomatisch versendete Rechnungen, Nummernkreis, Erlöskonto (Standard 8400, SKR03) und der DATEV-Export so passen, sollte der Steuerberater einmal bestätigen.
 
 **Hinweis Datenschutz:** Der mitgelieferte Hinweistext ist ein Muster und sollte vor dem Echtbetrieb rechtlich geprüft werden (ggf. Betriebsrat einbeziehen).
 

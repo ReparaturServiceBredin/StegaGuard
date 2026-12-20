@@ -17,7 +17,7 @@ export async function dashboardView(main, me) {
   main.innerHTML = String(html`
     <div class="stats" id="stats"></div>
     <div class="dash-grid">
-      <div class="card map-card"><div class="card-head"><h3>Karte</h3><span class="muted small">Objekte (Kreis = erlaubter Radius) und letzte Scan-Position</span></div><div id="map" class="map"></div></div>
+      <div class="card map-card"><div class="card-head"><h3>Karte</h3><span class="muted small">Objekte (Kreis = erlaubter Radius) und letzte Scan- bzw. GPS-Tracker-Position</span></div><div id="map" class="map"></div></div>
       <div class="card"><div class="card-head"><h3>Im Dienst</h3><span class="muted small" id="updated"></span></div><div id="duty"></div></div>
     </div>
     <div class="card"><div class="card-head"><h3>Offene Warnungen</h3><a href="#/alerts" class="btn btn-sm">Alle anzeigen</a></div><div id="alerts"></div></div>`);
@@ -71,11 +71,14 @@ export async function dashboardView(main, me) {
       }
       for (const s of data.shifts) {
         const st = shiftStatus(s);
-        const pos = s.last_lat != null ? [s.last_lat, s.last_lng] : [s.object_lat, s.object_lng];
+        // Mit GPS-Tracker: aktuelle Tracker-Position (falls jünger als der letzte Scan), sonst letzter Scan
+        const tr = s.tracker_lat != null && (!s.last_at || new Date(s.tracker_at) >= new Date(s.last_at));
+        const pos = tr ? [s.tracker_lat, s.tracker_lng] : s.last_lat != null ? [s.last_lat, s.last_lng] : [s.object_lat, s.object_lng];
         const initials = s.display_name.split(' ').map((x) => x[0]).join('').slice(0, 2);
         L.marker(pos, { icon: dotIcon(L, st.color, initials) }).addTo(layer)
           .bindPopup(String(html`<b>${s.display_name}</b><br>${s.object_name}<br>Status: ${st.label}<br>
-            <small>Letzter Scan: ${fmtTime(s.last_at)} Uhr (${s.last_distance != null ? Math.round(s.last_distance) + ' m' : '–'})</small>`));
+            <small>Letzter Scan: ${fmtTime(s.last_at)} Uhr (${s.last_distance != null ? Math.round(s.last_distance) + ' m' : '–'})</small>
+            ${s.tracker_lat != null ? html`<br><small>📡 ${s.tracker_name}: ${fmtTime(s.tracker_at)} Uhr${s.tracker_battery != null ? ` · Akku ${Math.round(s.tracker_battery)} %` : ''}${s.tracker_speed ? ` · ${Math.round(s.tracker_speed)} km/h` : ''}</small>` : ''}`));
         bounds.push(pos);
       }
       if (first && bounds.length) { map.invalidateSize(); map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 }); first = false; }

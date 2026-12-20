@@ -28,6 +28,8 @@ function createApp() {
         },
       },
       crossOriginEmbedderPolicy: false,
+      // OpenStreetMap verlangt einen Referer (Nutzungsrichtlinie der Kartenkacheln); nur die eigene Adresse, ohne Pfad
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
       hsts: config.cookieSecure,
     })
   );

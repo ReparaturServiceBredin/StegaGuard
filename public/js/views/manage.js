@@ -185,6 +185,8 @@ export async function settingsView(main, me) {
       <label>Löschfrist für Protokolldaten (Tage)<input type="number" name="retention_days" min="1" max="3650" value="${s.retention_days}" required></label>
       <label>Notfallnummer Einsatzleitung (für SOS-Knopf)<input name="emergency_phone" value="${s.emergency_phone || ''}" placeholder="z. B. 0171 1234567"></label>
       <label>„Nicht angetreten“ melden nach … Minuten<input type="number" name="noshow_minutes" min="1" max="240" value="${s.noshow_minutes}" required></label>
+      <label>Alleinarbeit: Alarm, wenn Lebenszeichen … Min. überfällig<input type="number" name="welfare_grace_min" min="1" max="60" value="${s.welfare_grace_min}" required></label>
+      <label class="check"><input type="checkbox" name="allow_shift_claim" ${s.allow_shift_claim ? 'checked' : ''}> Schichtbörse: Mitarbeiter dürfen offene Schichten selbst übernehmen</label>
       <label class="check span2"><input type="checkbox" name="require_basic_qualification" ${s.require_basic_qualification ? 'checked' : ''}> Einplanung nur mit gültigem Nachweis nach §34a GewO (Unterrichtung/Sachkunde)</label>
       <p class="span2 muted small">Dienste, Scans (inkl. GPS) und Warnungen werden nach Ablauf der Löschfrist automatisch gelöscht (stündliche Prüfung). Laufende Dienste bleiben erhalten. Das Audit-Log wird mindestens 2 Jahre aufbewahrt (AUDIT_RETENTION_DAYS).</p>
       <label class="span2">Hinweistext zur Standorterfassung (wird Mitarbeitern beim ersten Login angezeigt, Platzhalter {LOESCHFRIST})
@@ -236,8 +238,10 @@ const ACTIONS = {
   report_send: 'Bericht versendet', month_confirm: 'Monat bestätigt (Kunde)',
   staff_update: 'Personal/Nachweise geändert', invoice_create: 'Rechnung erstellt', invoice_paid: 'Rechnung bezahlt', invoice_reopen: 'Rechnung wieder offen',
   invoice_cancel: 'Rechnung storniert', invoice_send: 'Rechnung versendet',
+  sick_report: 'Krankmeldung', absence_request: 'Abwesenheit beantragt', absence_cancel: 'Antrag zurückgezogen', absence_create: 'Abwesenheit eingetragen',
+  absence_approve: 'Abwesenheit genehmigt', absence_reject: 'Abwesenheit abgelehnt', shift_claim: 'Schicht übernommen (Börse)',
 };
-const ENTITIES = { customer: 'Kunde', order: 'Auftrag', planned_shift: 'Dienstplan', user: 'Benutzer', object: 'Objekt', branch: 'Filiale', subcontractor: 'Subunternehmer', checkpoint: 'Kontrollpunkt', shift: 'Dienst', alert: 'Warnung', company: 'Einstellungen', shifts: 'Dienste', scans: 'Scans', hours: 'Stunden', system: 'System', invoice: 'Rechnung', payroll: 'Lohnliste', qualification_type: 'Qualifikationsart' };
+const ENTITIES = { customer: 'Kunde', order: 'Auftrag', planned_shift: 'Dienstplan', user: 'Benutzer', object: 'Objekt', branch: 'Filiale', subcontractor: 'Subunternehmer', checkpoint: 'Kontrollpunkt', shift: 'Dienst', alert: 'Warnung', company: 'Einstellungen', shifts: 'Dienste', scans: 'Scans', hours: 'Stunden', system: 'System', invoice: 'Rechnung', payroll: 'Lohnliste', qualification_type: 'Qualifikationsart', absence: 'Abwesenheit' };
 
 export async function auditView(main) {
   let offset = 0;

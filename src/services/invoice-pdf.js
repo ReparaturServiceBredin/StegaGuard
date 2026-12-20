@@ -4,15 +4,15 @@ const PDFDocument = require('pdfkit');
 const { toBuffer } = require('./pdf');
 const { fmtDate, fmtTime, fmtHours, fmtMoney } = require('./format');
 
-const NAVY = '#0f2742';
+const { BLACK: NAVY, RED: BRAND_RED, drawLogo } = require('./brand');
 const GREY = '#5b6573';
 const monthName = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const qty = (n) => Number(n).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function letterhead(doc, company) {
   const W = doc.page.width;
-  doc.save().lineWidth(1).dash(4, { space: 3 }).strokeColor('#9aa4b2').rect(50, 45, 120, 50).stroke().restore();
-  doc.fillColor('#9aa4b2').fontSize(8).text('LOGO', 50, 66, { width: 120, align: 'center' });
+  drawLogo(doc, 50, 40, 130, 60);
+  doc.moveTo(50, 108).lineTo(W - 50, 108).strokeColor(BRAND_RED).lineWidth(1.5).stroke();
   doc.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text(company.name || '', 200, 48, { width: W - 250, align: 'right' });
   doc.font('Helvetica').fontSize(8.5).fillColor(GREY).text(company.address || '', 200, doc.y + 2, { width: W - 250, align: 'right' });
 }

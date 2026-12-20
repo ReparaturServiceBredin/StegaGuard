@@ -47,6 +47,7 @@ export async function planView(main, me) {
     const cell = (o, d) => data.shifts.filter((s) => s.object_id === o.id && isoDate(new Date(s.starts_at)) === d);
     const today = isoDate();
     main.querySelector('#sum').innerHTML = String(html`${Object.entries(PLAN_STATUS).map(([k, [label, kind]]) => (data.summary[k] ? html`<span class="badge ${kind}">${data.summary[k]} ${label}</span>` : ''))}
+      ${data.shifts.some((s) => s.absence) ? html`<span class="badge red">${data.shifts.filter((s) => s.absence).length} Wachperson abwesend</span>` : ''}
       ${data.shifts.some((s) => s.qual_issues && s.qual_issues.length) ? html`<span class="badge red">⚠ ${data.shifts.filter((s) => s.qual_issues && s.qual_issues.length).length} ohne gültigen Nachweis</span>` : ''}
       ${data.shifts.some((s) => s.flags.length) ? html`<span class="badge orange">${data.shifts.filter((s) => s.flags.length).length} mit Abweichung</span>` : ''}`);
     main.querySelector('#grid').innerHTML = String(html`<table class="table plan-grid">
@@ -58,7 +59,7 @@ export async function planView(main, me) {
             const dev = s.flags.map((f) => (f.type === 'late' ? `+${f.minutes}′` : `−${f.minutes}′ früher`)).join(' ');
             const q = s.qual_issues && s.qual_issues.length;
             return html`<button class="chip st-${kind} ${q ? 'qual-warn' : ''}" data-ps="${s.id}" title="${label}${dev ? ` · ${dev}` : ''}${q ? ` · ${s.qual_issues.join(' ')}` : ''}">
-              <b>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)}</b><span>${q ? '⚠ ' : ''}${s.display_name || 'offen'}</span>
+              <b>${fmtTime(s.starts_at)}–${fmtTime(s.ends_at)}</b><span>${q ? '⚠ ' : ''}${s.display_name || 'offen'}</span>${s.absence ? html`<em class="abs-flag">abwesend: ${s.absence}</em>` : ''}
               <small>${label}${dev ? html` · <em>${dev}</em>` : ''}</small></button>`;
           })}
           ${sup ? html`<button class="chip-add" data-add="${o.id}|${d}" aria-label="Schicht hinzufügen">+</button>` : ''}

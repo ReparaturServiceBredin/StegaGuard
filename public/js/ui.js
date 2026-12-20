@@ -164,8 +164,10 @@ export const ALERT_TYPES = {
   sos: 'NOTRUF',
   incident: 'Kritisches Ereignis',
   qualification: 'Nachweis / Qualifikation',
+  welfare: 'Keine Rückmeldung',
+  absence: 'Abwesenheit',
 };
-export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red', qualification: 'orange' };
+export const ALERT_COLORS = { missed_control: 'orange', no_show: 'orange', missing_checkout: 'red', outside_radius: 'red', blocked_scan: 'red', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue' };
 export const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 export const SEVERITY = { info: ['Info', 'gray'], important: ['Wichtig', 'orange'], critical: ['Kritisch', 'red'] };
 export const PLAN_STATUS = {
@@ -226,3 +228,5 @@ export function monthLabel(m) {
 export function currentMonth() {
   return isoDate().slice(0, 7);
 }
+export const ABSENCE_KINDS = { vacation: ['Urlaub', 'blue'], sick: ['Krank', 'red'], off: ['Frei-Wunsch', 'purple'], other: ['Sonstiges', 'gray'] };
+export const ABSENCE_STATUS = { requested: ['offen', 'orange'], approved: ['genehmigt', 'green'], rejected: ['abgelehnt', 'red'], cancelled: ['zurückgezogen', 'gray'] };

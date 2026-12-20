@@ -17,7 +17,7 @@ const EMP = requireRole('employee');
 async function openShift(userId, client = db) {
   const r = await client.query(
     `SELECT s.*, o.name AS object_name, o.address AS object_address, o.lat, o.lng, o.radius_m,
-            COALESCE(o.max_shift_hours, c.max_shift_hours) AS max_shift_hours, c.control_grace_minutes
+            COALESCE(o.max_shift_hours, c.max_shift_hours) AS max_shift_hours, c.control_grace_minutes, c.welfare_grace_min
        FROM shifts s JOIN objects o ON o.id = s.object_id CROSS JOIN company c
       WHERE s.user_id = $1 AND s.ended_at IS NULL`,
     [userId]
@@ -48,6 +48,9 @@ router.get('/my/status', EMP, async (req, res) => {
       overdue: hours > s.max_shift_hours,
       controlCount: controls.n,
       lastScan: last,
+      welfareIntervalMin: s.welfare_interval_min,
+      welfareDueAt: s.welfare_due_at,
+      welfareGraceMin: s.welfare_grace_min,
     };
     // Dienstanweisung (Auftrag + Objekthinweise) und Übergabe der Vorschicht
     const order = await report.orderForShift(db, s);
@@ -182,9 +185,10 @@ router.post('/scan', EMP, async (req, res) => {
     let shiftId = open ? open.id : null;
     if (action === 'check_in') {
       const sh = (await t.query(
-        `INSERT INTO shifts(user_id, object_id, subcontractor_id, started_at, control_interval_min, next_control_due_at)
-         VALUES ($1,$2,$3,$4,$5, CASE WHEN $5::int IS NULL THEN NULL ELSE $4::timestamptz + make_interval(mins => $5::int) END) RETURNING id`,
-        [req.user.id, obj.id, req.user.subcontractor_id, now, obj.control_interval_min]
+        `INSERT INTO shifts(user_id, object_id, subcontractor_id, started_at, control_interval_min, next_control_due_at, welfare_interval_min, welfare_due_at, last_welfare_at)
+         VALUES ($1,$2,$3,$4,$5, CASE WHEN $5::int IS NULL THEN NULL ELSE $4::timestamptz + make_interval(mins => $5::int) END,
+                 $6, CASE WHEN $6::int IS NULL THEN NULL ELSE $4::timestamptz + make_interval(mins => $6::int) END, $4) RETURNING id`,
+        [req.user.id, obj.id, req.user.subcontractor_id, now, obj.control_interval_min, obj.welfare_interval_min]
       )).rows[0];
       shiftId = sh.id;
       // Mit geplanter Schicht verknüpfen: eigene Schicht im Zeitfenster, sonst eine offene (unbesetzte) übernehmen
@@ -203,9 +207,14 @@ router.post('/scan', EMP, async (req, res) => {
           [planned.id, ` – verspätet angetreten um ${fmtTime(now)} Uhr`]);
       }
     } else if (action === 'check_out') {
-      await t.query('UPDATE shifts SET ended_at = $2, next_control_due_at = NULL WHERE id = $1', [shiftId, now]);
+      await t.query('UPDATE shifts SET ended_at = $2, next_control_due_at = NULL, welfare_due_at = NULL WHERE id = $1', [shiftId, now]);
     } else if (open.control_interval_min) {
       await t.query('UPDATE shifts SET next_control_due_at = $2::timestamptz + make_interval(mins => control_interval_min) WHERE id = $1', [shiftId, now]);
+    }
+    // Jeder Kontrollscan gilt auch als Lebenszeichen (Alleinarbeit)
+    if (action === 'control' && open.welfare_interval_min) {
+      await t.query(`UPDATE shifts SET welfare_due_at = $2::timestamptz + make_interval(mins => welfare_interval_min), welfare_notified = FALSE,
+        last_welfare_at = $2 WHERE id = $1`, [shiftId, now]);
     }
     const scan = (await t.query(
       `INSERT INTO scans(shift_id, user_id, object_id, checkpoint_id, type, created_at, lat, lng, accuracy_m, distance_m, inside_geofence, user_agent)

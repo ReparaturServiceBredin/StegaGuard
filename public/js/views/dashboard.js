@@ -4,7 +4,7 @@ import { html, raw, on, toast, fmtTime, fmtDateTime, fmtDuration, fmtMinutes, AL
 import { createMap, dotIcon } from '../map.js';
 import { openShift } from './protocol.js';
 
-const ALERT_KIND = { outside_radius: 'red', blocked_scan: 'red', missed_control: 'orange', missing_checkout: 'purple', no_show: 'orange', sos: 'red', incident: 'red', qualification: 'orange' };
+const ALERT_KIND = { outside_radius: 'red', blocked_scan: 'red', missed_control: 'orange', missing_checkout: 'purple', no_show: 'orange', sos: 'red', incident: 'red', qualification: 'orange', welfare: 'red', absence: 'blue' };
 
 function shiftStatus(s) {
   if (s.overdue_checkout) return { color: '#8e44ad', label: 'Check-out überfällig', kind: 'purple' };
@@ -65,7 +65,7 @@ export async function dashboardView(main, me) {
       layer = L.layerGroup().addTo(map);
       const bounds = [];
       for (const o of data.objects) {
-        L.circle([o.lat, o.lng], { radius: o.radius_m, color: '#0f2742', weight: 1.5, fillOpacity: 0.08 }).addTo(layer)
+        L.circle([o.lat, o.lng], { radius: o.radius_m, color: '#231f20', weight: 1.5, fillOpacity: 0.08 }).addTo(layer)
           .bindPopup(String(html`<b>${o.name}</b><br>${o.address || ''}<br><small>${o.branch_name} · Radius ${o.radius_m} m</small>`));
         bounds.push([o.lat, o.lng]);
       }

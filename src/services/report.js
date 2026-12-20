@@ -10,7 +10,7 @@ const mailer = require('./mailer');
 const { toBuffer } = require('./pdf');
 const { fmtDateTime, fmtDate, fmtTime, fmtHours } = require('./format');
 
-const NAVY = '#0f2742';
+const { BLACK: NAVY, RED: BRAND_RED, drawLogo } = require('./brand');
 const GREY = '#5b6573';
 const RED = '#c0392b';
 const SEVERITY = { info: 'Info', important: 'Wichtig', critical: 'Kritisch' };
@@ -80,11 +80,10 @@ function drawSignature(doc, sig, x, y, w, h) {
 
 function header(doc, company, title) {
   const W = doc.page.width;
-  doc.save().lineWidth(1).dash(3, { space: 3 }).strokeColor('#9aa4b2').rect(40, 36, 110, 44).stroke().restore();
-  doc.fillColor('#9aa4b2').font('Helvetica').fontSize(8).text('LOGO', 40, 54, { width: 110, align: 'center' });
+  drawLogo(doc, 40, 34, 110, 50);
   doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(12).text(company.name, 170, 40, { width: W - 210, align: 'right' });
   doc.font('Helvetica').fontSize(8).fillColor(GREY).text(company.address || '', 170, 56, { width: W - 210, align: 'right' });
-  doc.moveTo(40, 92).lineTo(W - 40, 92).strokeColor(NAVY).lineWidth(1.5).stroke();
+  doc.moveTo(40, 92).lineTo(W - 40, 92).strokeColor(BRAND_RED).lineWidth(1.5).stroke();
   doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(17).text(title, 40, 104);
 }
 

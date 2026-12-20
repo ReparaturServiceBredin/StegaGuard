@@ -30,7 +30,7 @@ export function mountAdmin(app, me) {
   app.innerHTML = String(html`
     <div class="admin-shell">
       <aside class="sidebar" id="sidebar">
-        <div class="brand"><img src="/icons/icon.svg" alt="" width="32" height="32"><div><span>StegaGuard</span><small>${me.subcontractorName || me.companyName}</small></div></div>
+        <div class="brand"><img class="brand-logo" src="/brand/logo-light.png" alt="Stega Sicherheit"><small>StegaGuard · ${me.subcontractorName || me.companyName}</small></div>
         <nav>${nav.map((n) => (n === null ? html`<hr>` : n ? html`<a href="#${n[0]}" data-nav="${n[0]}" data-title="${n[2]}"><span class="ico">${n[1]}</span>${n[2]}</a>` : ''))}</nav>
         <div class="sidebar-foot">
           <div class="who">${me.displayName}<small>${me.role === 'superadmin' ? 'Superadmin' : 'Subunternehmer-Admin'}</small></div>
@@ -117,13 +117,16 @@ function watchSos(app) {
     try { list = await get('/alerts/sos-open'); } catch { return; }
     if (!list.length) { box.hidden = true; return; }
     box.hidden = false;
+    const onlyWelfare = list.every((a) => a.type === 'welfare');
     box.innerHTML = String(html`<div class="sos-box" role="alertdialog" aria-label="Notruf">
-      <h2>🚨 NOTRUF</h2>
+      <h2>${onlyWelfare ? '⏱️ KEINE RÜCKMELDUNG' : '🚨 NOTRUF'}</h2>
       ${list.map((a) => html`<div class="sos-item">
-        <div><b>${a.display_name || 'Unbekannt'}</b>${a.personnel_no ? ` (${a.personnel_no})` : ''} · ausgelöst ${fmtTime(a.created_at)} Uhr</div>
+        ${a.type === 'welfare' ? html`<div class="sos-kind">Alleinarbeit: Lebenszeichen ausgeblieben</div>` : html`<div class="sos-kind">Notruf-Knopf gedrückt</div>`}
+        <div><b>${a.display_name || 'Unbekannt'}</b>${a.personnel_no ? ` (${a.personnel_no})` : ''} · ${a.type === 'welfare' ? 'gemeldet' : 'ausgelöst'} ${fmtTime(a.created_at)} Uhr</div>
+        ${a.type === 'welfare' ? html`<div class="small">${a.message}</div>` : ''}
         <div>${a.object_name ? html`${a.object_name}${a.object_address ? `, ${a.object_address}` : ''}` : 'nicht im Dienst / Objekt unbekannt'}</div>
         <div class="sos-actions">
-          ${a.lat != null ? html`<a class="btn" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${a.lat}&mlon=${a.lng}#map=18/${a.lat}/${a.lng}">📍 Standort (± ${Math.round(a.accuracy_m || 0)} m)</a>` : html`<span class="muted">kein Standort</span>`}
+          ${a.lat != null ? html`<a class="btn" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${a.lat}&mlon=${a.lng}#map=18/${a.lat}/${a.lng}">📍 ${a.type === 'welfare' ? 'letzter Scan-Standort' : 'Standort'} (± ${Math.round(a.accuracy_m || 0)} m)</a>` : html`<span class="muted">kein Standort</span>`}
           ${a.phone ? html`<a class="btn" href="tel:${a.phone.replace(/[^\d+]/g, '')}">📞 ${a.phone}</a>` : ''}
           <button class="btn btn-danger" data-sos-ack="${a.id}">Übernommen – quittieren</button>
         </div></div>`)}
@@ -133,7 +136,7 @@ function watchSos(app) {
   box.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-sos-ack]');
     if (!b) return;
-    await post(`/alerts/${b.dataset.sosAck}/ack`).then(() => { toast('Notruf quittiert – Mitarbeiter sieht die Rückmeldung.', 'success'); check(); }).catch((er) => toast(er.message, 'error'));
+    await post(`/alerts/${b.dataset.sosAck}/ack`).then(() => { toast('Alarm quittiert.', 'success'); check(); }).catch((er) => toast(er.message, 'error'));
   });
   check();
   sosTimer = setInterval(check, 10000);

@@ -1,6 +1,6 @@
 // Mitarbeiter: Dienstplan, Wachbuch, Abschluss mit Unterschrift, Notruf
 import { get, post } from '../api.js';
-import { html, toast, on, formData, submitting, fmtTime, fmtDate, fmtDateTime, emptyState, badge, SEVERITY, photoThumbs } from '../ui.js';
+import { html, toast, on, modal, formData, submitting, confirmDialog, fmtTime, fmtDate, fmtDateTime, emptyState, badge, SEVERITY, photoThumbs, isoDate, ABSENCE_KINDS, ABSENCE_STATUS } from '../ui.js';
 import { signaturePad } from './signature.js';
 
 const loading = (root) => { root.innerHTML = '<div class="loading"><div class="spinner"></div></div>'; };
@@ -9,12 +9,24 @@ const loading = (root) => { root.innerHTML = '<div class="loading"><div class="s
 
 export async function planView(root) {
   loading(root);
-  const rows = await get('/my/plan');
+  const [rows, market, absences] = await Promise.all([
+    get('/my/plan'), get('/my/open-shifts').catch(() => ({ enabled: false, shifts: [] })), get('/my/absences').catch(() => []),
+  ]);
   const byDay = {};
   for (const r of rows) (byDay[fmtDate(r.starts_at)] = byDay[fmtDate(r.starts_at)] || []).push(r);
+  const dd = (x) => x.split('-').reverse().join('.');
+  const claimable = market.shifts.filter((x) => x.can_claim);
   root.innerHTML = String(html`
     <section>
       <h2 class="page-title">Mein Dienstplan <small>(3 Wochen)</small></h2>
+      <div class="abs-actions">
+        <button class="btn" data-abs="vacation">🏖️ Urlaub / Frei</button>
+        <button class="btn btn-danger-outline" data-abs="sick">🤒 Krank melden</button>
+      </div>
+      ${absences.length ? html`<div class="card abs-card"><h3>Meine Abwesenheiten</h3><ul class="abs-list">${absences.map((a) => html`<li>
+        <span>${badge(ABSENCE_KINDS[a.kind][0], ABSENCE_KINDS[a.kind][1])} ${dd(a.from_date)}${a.to_date !== a.from_date ? ` – ${dd(a.to_date)}` : ''}
+          ${a.decision_note ? html`<br><small class="muted">${a.decision_note}</small>` : ''}</span>
+        <span>${badge(ABSENCE_STATUS[a.status][0], ABSENCE_STATUS[a.status][1])}${a.status === 'requested' ? html` <button class="btn btn-sm" data-cancel="${a.id}">zurückziehen</button>` : ''}</span></li>`)}</ul></div>` : ''}
       ${rows.length ? Object.entries(byDay).map(([day, list]) => html`
         <h3 class="day-head">${day}</h3>
         <ul class="shift-list">${list.map((r) => html`<li class="${r.actual_ended_at ? 'past' : ''}">
@@ -24,8 +36,49 @@ export async function planView(root) {
             ${r.note ? html`<small class="note">📝 ${r.note}</small>` : ''}</div>
           <div class="sl-side">${r.actual_ended_at ? badge('erledigt', 'gray') : r.actual_started_at ? badge('läuft', 'green') : new Date(r.ends_at) < new Date() ? badge('verpasst', 'red') : badge('geplant', 'blue')}</div>
         </li>`)}</ul>`) : emptyState('Für die nächsten drei Wochen sind keine Schichten eingeplant.')}
+      ${market.enabled ? html`<h2 class="page-title market-title">🔄 Schichtbörse <small>(offene Schichten)</small></h2>
+        ${market.shifts.length ? html`<ul class="shift-list market">${market.shifts.map((r) => html`<li class="${r.can_claim ? '' : 'blocked'}">
+          <div class="sl-main"><strong>${r.object_name}</strong>
+            <span>${fmtDate(r.starts_at)} · ${fmtTime(r.starts_at)}–${fmtTime(r.ends_at)} Uhr</span>
+            ${r.can_claim ? '' : html`<small class="muted">Nicht möglich: ${r.reasons.join(' ')}</small>`}</div>
+          <div class="sl-side">${r.can_claim ? html`<button class="btn btn-sm btn-primary" data-claim="${r.id}">Übernehmen</button>` : badge('gesperrt', 'gray')}</div>
+        </li>`)}</ul>` : emptyState('Aktuell sind keine offenen Schichten verfügbar.')}
+        ${claimable.length ? html`<p class="muted small center">Mit „Übernehmen“ wird die Schicht verbindlich für Sie eingeplant. Ruhezeiten und Nachweise werden automatisch geprüft.</p>` : ''}` : ''}
       <p class="muted small center">Fragen zum Plan? Bitte an die Einsatzleitung wenden.</p>
     </section>`);
+
+  on(root, 'click', '[data-claim]', async (e, b) => {
+    const r = market.shifts.find((x) => String(x.id) === b.dataset.claim);
+    if (!(await confirmDialog(`Schicht verbindlich übernehmen?\n\n${r.object_name}\n${fmtDate(r.starts_at)}, ${fmtTime(r.starts_at)}–${fmtTime(r.ends_at)} Uhr`, { ok: 'Übernehmen' }))) return;
+    await submitting(b, () => post(`/my/open-shifts/${r.id}/claim`)).then(() => { toast('Schicht übernommen – steht jetzt in Ihrem Plan.', 'success'); planView(root); }).catch(() => planView(root));
+  });
+  on(root, 'click', '[data-cancel]', async (e, b) => {
+    await submitting(b, () => post(`/my/absences/${b.dataset.cancel}/cancel`)).then(() => { toast('Antrag zurückgezogen.', 'success'); planView(root); }).catch(() => {});
+  });
+  on(root, 'click', '[data-abs]', (e, b) => {
+    const sick = b.dataset.abs === 'sick';
+    const today = isoDate();
+    const m = modal(sick ? 'Krank melden' : 'Urlaub / Frei beantragen', html`<form id="af">
+      ${sick ? '' : html`<label>Art<select name="kind"><option value="vacation">Urlaub</option><option value="off">Frei-Wunsch</option><option value="other">Sonstiges</option></select></label>`}
+      <div class="form-grid"><label>Von<input type="date" name="from_date" value="${today}" ${sick ? '' : html`min="${today}"`} required></label>
+        <label>Bis<input type="date" name="to_date" value="${today}" required></label></div>
+      <label>Bemerkung (optional)<input name="note" maxlength="500" placeholder="${sick ? 'z. B. AU folgt' : ''}"></label>
+      ${sick ? html`<p class="notice warn">Die Krankmeldung gilt sofort. Ihre Schichten im Zeitraum werden freigegeben und die Einsatzleitung wird informiert.
+        Bitte trotzdem kurz anrufen, wenn eine Schicht in den nächsten Stunden beginnt. Die AU-Bescheinigung wie gewohnt einreichen.</p>`
+        : html`<p class="muted small">Der Antrag geht an die Einsatzleitung. Sie sehen hier, sobald er genehmigt ist.</p>`}
+      <button class="btn ${sick ? 'btn-danger' : 'btn-primary'} btn-block" type="submit">${sick ? 'Krankmeldung senden' : 'Antrag senden'}</button></form>`);
+    const f = m.el.querySelector('#af');
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const d = formData(f);
+      if (sick) d.kind = 'sick';
+      await submitting(f.querySelector('[type=submit]'), () => post('/my/absences', d)).then((r) => {
+        m.close();
+        toast(sick ? `Krankmeldung gesendet${r.released ? ` – ${r.released} Schicht(en) freigegeben` : ''}. Gute Besserung!` : 'Antrag gesendet.', 'success', 6000);
+        planView(root);
+      }).catch(() => {});
+    });
+  });
 }
 
 /* ======================= Wachbuch ======================= */

@@ -1,6 +1,6 @@
 // Personal & §34a: Qualifikationen mit Ablaufdatum, Bewacher-ID, Stundenlohn; Qualifikationsarten verwalten
 import { get, post, put, del } from '../api.js';
-import { html, on, toast, modal, formData, submitting, confirmDialog, badge, emptyState, fmtDate, fmtMoney, QUAL_STATUS } from '../ui.js';
+import { html, on, toast, modal, formData, submitting, confirmDialog, badge, emptyState, fmtDate, fmtMoney, QUAL_STATUS, ABSENCE_KINDS, ABSENCE_STATUS, isoDate } from '../ui.js';
 
 const d = (s) => (s ? fmtDate(`${s}T12:00:00Z`) : '–');
 
@@ -10,13 +10,16 @@ export async function staffView(main, me) {
   let filter = '';
   let data;
   let types;
+  let absences;
   main.innerHTML = String(html`
-    <div class="tabs"><button data-tab="staff">Personal</button>${sup ? html`<button data-tab="types">Qualifikationsarten</button>` : ''}
-      <span class="spacer"></span><button class="btn btn-primary" id="add" hidden>+ Qualifikationsart</button></div>
+    <div class="tabs"><button data-tab="staff">Personal</button><button data-tab="absences">Abwesenheiten <span class="tab-count" id="abs-count"></span></button>
+      ${sup ? html`<button data-tab="types">Qualifikationsarten</button>` : ''}
+      <span class="spacer"></span><button class="btn btn-primary" id="add" hidden>+ Qualifikationsart</button><button class="btn btn-primary" id="add-abs" hidden>+ Abwesenheit eintragen</button></div>
     <div id="body"><div class="loading"><div class="spinner"></div></div></div>`);
 
   const load = async () => {
-    [data, types] = await Promise.all([get('/staff'), get('/qualification-types')]);
+    [data, types, absences] = await Promise.all([get('/staff'), get('/qualification-types'), get('/absences')]);
+    main.querySelector('#abs-count').textContent = absences.pending ? String(absences.pending) : '';
     render();
   };
 
@@ -25,7 +28,25 @@ export async function staffView(main, me) {
   const render = () => {
     main.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     main.querySelector('#add').hidden = tab !== 'types';
+    main.querySelector('#add-abs').hidden = tab !== 'absences';
     const body = main.querySelector('#body');
+    if (tab === 'absences') {
+      const dd = (x) => x.split('-').reverse().join('.');
+      body.innerHTML = String(html`<div class="card table-card">${absences.rows.length ? html`<div class="table-wrap"><table class="table">
+        <thead><tr><th>Mitarbeiter</th><th>Art</th><th>Zeitraum</th><th class="num">Tage</th><th>Geplante Schichten</th><th>Status</th><th></th></tr></thead>
+        <tbody>${absences.rows.map((a) => html`<tr class="${a.status === 'cancelled' || a.status === 'rejected' ? 'inactive' : ''}">
+          <td><strong>${a.display_name}</strong><br><small class="muted">${a.subcontractor_name || 'Hauptfirma'}</small></td>
+          <td>${badge(ABSENCE_KINDS[a.kind][0], ABSENCE_KINDS[a.kind][1])}${a.note ? html`<br><small class="muted">${a.note}</small>` : ''}</td>
+          <td>${dd(a.from_date)}${a.to_date !== a.from_date ? ` – ${dd(a.to_date)}` : ''}</td><td class="num">${a.days}</td>
+          <td>${a.status === 'requested' ? (a.planned_in_range ? html`<span class="txt-orange">${a.planned_in_range} betroffen</span>` : html`<span class="muted">keine</span>`)
+            : a.released_shifts ? html`<small>${a.released_shifts} freigegeben</small>` : ''}</td>
+          <td>${badge(ABSENCE_STATUS[a.status][0], ABSENCE_STATUS[a.status][1])}${a.decided_by_name ? html`<br><small class="muted">${a.decided_by_name}</small>` : ''}</td>
+          <td class="actions">${a.status === 'requested' ? html`<button class="btn btn-sm btn-primary" data-approve="${a.id}">Genehmigen</button><button class="btn btn-sm btn-danger-outline" data-reject="${a.id}">Ablehnen</button>` : ''}</td></tr>`)}</tbody></table></div>`
+        : emptyState('Keine Abwesenheiten.')}</div>
+        <p class="muted small">Beim Genehmigen werden geplante Schichten im Zeitraum automatisch wieder freigegeben (erscheinen im Dienstplan als „offen“ und in der Schichtbörse).
+          Krankmeldungen aus der App gelten sofort.</p>`);
+      return;
+    }
     if (tab === 'types') {
       body.innerHTML = String(html`<div class="card table-card"><div class="table-wrap"><table class="table">
         <thead><tr><th>Bezeichnung</th><th>Gültigkeit</th><th>§34a-Grundnachweis</th><th class="num">Mitarbeiter</th><th class="num">Pflicht an Objekten</th><th>Status</th><th></th></tr></thead>
@@ -119,6 +140,39 @@ export async function staffView(main, me) {
       if ('hourly_wage' in v) body.hourly_wage = v.hourly_wage === '' ? null : v.hourly_wage;
       await submitting(f.querySelector('[type=submit]'), () => put(`/staff/${r.id}`, body))
         .then(() => { m.close(); toast('Gespeichert.', 'success'); load(); }).catch(() => {});
+    });
+  });
+
+  /* ---------- Abwesenheiten ---------- */
+  on(main, 'click', '[data-approve]', async (e, b) => {
+    const a = absences.rows.find((x) => String(x.id) === b.dataset.approve);
+    const msg = a.planned_in_range ? `Genehmigen? ${a.planned_in_range} geplante Schicht(en) werden dabei wieder freigegeben.` : 'Abwesenheit genehmigen?';
+    if (!(await confirmDialog(msg, { ok: 'Genehmigen' }))) return;
+    await submitting(b, () => post(`/absences/${a.id}/decide`, { status: 'approved' })).then((r) => { toast(`Genehmigt${r.released ? ` – ${r.released} Schicht(en) offen` : ''}.`, 'success'); load(); }).catch(() => {});
+  });
+  on(main, 'click', '[data-reject]', (e, b) => {
+    const m = modal('Antrag ablehnen', html`<form id="rf"><label>Begründung (sieht der Mitarbeiter)<input name="note" maxlength="300" required></label>
+      <div class="form-actions"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-danger" type="submit">Ablehnen</button></div></form>`);
+    const f = m.el.querySelector('#rf');
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      await submitting(f.querySelector('[type=submit]'), () => post(`/absences/${b.dataset.reject}/decide`, { status: 'rejected', note: f.note.value }))
+        .then(() => { m.close(); toast('Abgelehnt.', 'success'); load(); }).catch(() => {});
+    });
+  });
+  main.querySelector('#add-abs').addEventListener('click', () => {
+    const t = isoDate();
+    const m = modal('Abwesenheit eintragen', html`<form id="nf" class="form-grid">
+      <label class="span2">Mitarbeiter<select name="user_id" required>${data.rows.filter((r) => r.active).map((r) => html`<option value="${r.id}">${r.display_name}${r.subcontractor_name ? ` (${r.subcontractor_name})` : ''}</option>`)}</select></label>
+      <label class="span2">Art<select name="kind">${Object.entries(ABSENCE_KINDS).map(([k, [l]]) => html`<option value="${k}">${l}</option>`)}</select></label>
+      <label>Von<input type="date" name="from_date" value="${t}" required></label><label>Bis<input type="date" name="to_date" value="${t}" required></label>
+      <label class="span2">Bemerkung<input name="note" maxlength="500"></label>
+      <p class="span2 muted small">Gilt sofort. Geplante Schichten im Zeitraum werden freigegeben.</p>
+      <div class="form-actions span2"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn btn-primary" type="submit">Speichern</button></div></form>`);
+    const f = m.el.querySelector('#nf');
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      await submitting(f.querySelector('[type=submit]'), () => post('/absences', formData(f))).then((r) => { m.close(); toast(`Gespeichert${r.released ? ` – ${r.released} Schicht(en) offen` : ''}.`, 'success'); load(); }).catch(() => {});
     });
   });
 

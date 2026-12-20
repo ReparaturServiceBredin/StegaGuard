@@ -36,7 +36,7 @@ const UAS = [
 ];
 
 async function resetAll(t) {
-  await t.query(`TRUNCATE invoices, employee_qualifications, object_required_qualifications, qualification_types, audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
+  await t.query(`TRUNCATE absences, invoices, employee_qualifications, object_required_qualifications, qualification_types, audit_log, shift_corrections, report_confirmations, shift_signatures, incident_photos, incidents,
     alerts, scans, shifts, planned_shifts, orders, users,
     subcontractor_objects, subcontractor_branches, subcontractors, checkpoints, objects, customers, branches, company
     RESTART IDENTITY CASCADE`);
@@ -487,6 +487,28 @@ async function seed({ log = console.log, now = new Date() } = {}) {
         [U.fischer, `Nachweis „Ersthelfer“ läuft in 18 Tagen ab (${day(18).split('-').reverse().join('.')})`, new Date(now.getTime() - 12 * HOUR)]);
       await t.query(`INSERT INTO alerts(type, user_id, message, created_at) VALUES ('qualification',$1,$2,$3)`,
         [U.wagner, `Nachweis „Ersthelfer“ ist abgelaufen (seit ${day(-10).split('-').reverse().join('.')}) – Pflicht für Logistikzentrum Neckarsulm`, new Date(now.getTime() - 10 * 24 * HOUR)]);
+    }
+
+    // ---- Stufe 3: Alleinarbeit (Lebenszeichen), Abwesenheiten ----
+    {
+      await t.query('UPDATE objects SET welfare_interval_min = 30 WHERE id = $1', [objects.lager.id]);
+      await t.query('UPDATE objects SET welfare_interval_min = 45 WHERE id = $1', [objects.logistik.id]);
+      await t.query(`UPDATE shifts s SET welfare_interval_min = o.welfare_interval_min,
+          last_welfare_at = $1::timestamptz - interval '12 minutes', welfare_due_at = $1::timestamptz - interval '12 minutes' + make_interval(mins => o.welfare_interval_min)
+        FROM objects o WHERE o.id = s.object_id AND s.ended_at IS NULL AND o.welfare_interval_min IS NOT NULL`, [now]);
+      // Beispiel aus der Vergangenheit: ausgebliebene Rückmeldung, telefonisch geklärt
+      const past = (await t.query(`SELECT id, user_id, started_at FROM shifts WHERE object_id = $1 AND ended_at IS NOT NULL ORDER BY started_at DESC OFFSET 3 LIMIT 1`, [objects.lager.id])).rows[0];
+      if (past) {
+        const at = new Date(new Date(past.started_at).getTime() + 5 * HOUR);
+        await t.query(`INSERT INTO alerts(type, shift_id, user_id, object_id, message, created_at, acknowledged_at, acknowledged_by)
+          VALUES ('welfare',$1,$2,$3,$4,$5,$6,$7)`, [past.id, past.user_id, objects.lager.id,
+          'KEINE RÜCKMELDUNG (Alleinarbeit): kein Lebenszeichen seit 35 Min. – telefonisch erreicht, Handy-Akku leer, alles in Ordnung.', at, new Date(at.getTime() + 4 * MIN), admin]);
+      }
+      const d = (n) => new Date(now.getTime() + n * 24 * HOUR).toISOString().slice(0, 10);
+      await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, note, created_by, status) VALUES ($1,'vacation',$2,$3,'Familienurlaub',$1,'requested')`, [U.fischer, d(16), d(23)]);
+      await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, note, created_by, status) VALUES ($1,'off',$2,$2,'Arzttermin',$1,'requested')`, [U.koch, d(12)]);
+      await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, created_by, status, decided_by, decided_at) VALUES ($1,'vacation',$2,$3,$1,'approved',$4,$5)`, [U.becker, d(25), d(30), admin, now]);
+      await t.query(`INSERT INTO absences(user_id, kind, from_date, to_date, note, created_by, status, decided_at) VALUES ($1,'sick',$2,$3,'Krankmeldung über die App',$1,'approved',$4)`, [U.richter, d(-11), d(-10), new Date(now.getTime() - 11 * 24 * HOUR)]);
     }
 
     // Quittierter Notruf als Beispiel

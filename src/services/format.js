@@ -22,6 +22,8 @@ const ALERT_TYPES = {
   sos: 'NOTRUF',
   incident: 'Kritisches Ereignis',
   qualification: 'Qualifikation / Nachweis',
+  welfare: 'Keine Rückmeldung (Alleinarbeit)',
+  absence: 'Abwesenheit / Krankmeldung',
 };
 const ROLES = { superadmin: 'Superadmin', sub_admin: 'Subunternehmer-Admin', employee: 'Mitarbeiter', customer: 'Kunde (Portal)' };
 

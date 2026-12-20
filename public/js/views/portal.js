@@ -10,7 +10,7 @@ export function mountPortal(app, me) {
   app.innerHTML = String(html`
     <div class="portal-shell">
       <header class="portal-head">
-        <div class="brand"><img src="/icons/icon.svg" alt="" width="30" height="30"><div><span>${me.companyName}</span><small>Kundenportal · ${me.customerName}</small></div></div>
+        <div class="brand"><img class="brand-logo" src="/brand/logo-light.png" alt="Stega Sicherheit"><div><span>${me.companyName}</span><small>Kundenportal · ${me.customerName}</small></div></div>
         <nav>
           <a href="#/" data-nav="/">Übersicht</a>
           <a href="#/reports" data-nav="/reports">Leistungsnachweise</a>

@@ -104,10 +104,10 @@ router.get('/alerts/sos-open', ADMIN, async (req, res) => {
     scope = `a.user_id IN (SELECT id FROM users WHERE subcontractor_id = $1)`;
   }
   res.json(await db.many(
-    `SELECT a.id, a.message, a.created_at, a.lat, a.lng, a.accuracy_m, a.shift_id, u.display_name, u.phone, u.personnel_no,
+    `SELECT a.id, a.type, a.message, a.created_at, a.lat, a.lng, a.accuracy_m, a.shift_id, u.display_name, u.phone, u.personnel_no,
             o.name AS object_name, o.address AS object_address
        FROM alerts a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN objects o ON o.id = a.object_id
-      WHERE a.type = 'sos' AND a.acknowledged_at IS NULL AND ${scope} ORDER BY a.created_at`, params));
+      WHERE a.type IN ('sos','welfare') AND a.acknowledged_at IS NULL AND ${scope} ORDER BY a.created_at`, params));
 });
 
 module.exports = router;

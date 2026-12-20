@@ -59,8 +59,16 @@ async function checkAssignment(q, { userId, startsAt, endsAt, excludeId = null }
       warnings.push(`Nur ${gap.toLocaleString('de-DE', { maximumFractionDigits: 1 })} Std. Ruhezeit zur Schicht „${o.object_name}“ ${fmt(os)}–${fmt(oe)} (mind. 11 Std. nach § 5 ArbZG).`);
     }
   }
+  const abs = (await q.query(
+    `SELECT kind, to_char(from_date, 'DD.MM.') AS f, to_char(to_date, 'DD.MM.YYYY') AS t FROM absences
+      WHERE user_id = $1 AND status = 'approved'
+        AND from_date <= ($3::timestamptz AT TIME ZONE $4)::date AND to_date >= ($2::timestamptz AT TIME ZONE $4)::date LIMIT 1`,
+    [userId, s, e, config.timezone])).rows[0];
+  if (abs) warnings.push(`${u ? u.display_name : 'Mitarbeiter'} ist abwesend (${ABSENCE_KINDS[abs.kind]} ${abs.f}–${abs.t}).`);
   return warnings;
 }
+
+const ABSENCE_KINDS = { vacation: 'Urlaub', sick: 'krank', off: 'frei', other: 'abwesend' };
 
 /**
  * Soll/Ist-Status einer geplanten Schicht.
@@ -89,4 +97,4 @@ function planStatus(row, now = new Date(), noshowMinutes = 15) {
   return { status, flags };
 }
 
-module.exports = { generateForOrder, checkAssignment, planStatus };
+module.exports = { ABSENCE_KINDS, generateForOrder, checkAssignment, planStatus };

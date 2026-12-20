@@ -10,7 +10,7 @@ export async function renderLogin(app, onSuccess) {
   app.innerHTML = String(html`
   <div class="login-page">
     <div class="login-card">
-      <div class="brand-big"><img src="/icons/icon.svg" alt="" width="64" height="64"><div><h1>StegaGuard</h1><p>${cfg.companyName}</p></div></div>
+      <div class="brand-big"><img class="brand-logo" src="/brand/logo.png" alt="Stega Sicherheit"><div><h1>StegaGuard</h1><p>Wachdienst-System · ${cfg.companyName}</p></div></div>
       ${pending ? html`<div class="notice">QR-Code erkannt. Bitte anmelden, um den Scan abzuschließen.</div>` : ''}
       <form id="login-form" autocomplete="on">
         <label>Benutzername<input name="username" autocomplete="username" autocapitalize="none" required></label>

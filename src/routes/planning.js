@@ -235,6 +235,15 @@ router.get('/plan', ADMIN, async (req, res) => {
   for (const s of shifts) {
     s.qual_issues = s.user_id && s.display_name !== 'anderes Personal' && !s.shift_id ? check(s.user_id, s.object_id, s.starts_at) : [];
   }
+  // Genehmigte Abwesenheiten der eingeplanten Mitarbeiter markieren
+  const absences = await db.many(
+    `SELECT user_id, kind, to_char(from_date, 'YYYY-MM-DD') AS f, to_char(to_date, 'YYYY-MM-DD') AS t FROM absences
+      WHERE status = 'approved' AND to_date >= $1::date AND from_date <= $2::date`, [from, to]);
+  for (const s of shifts) {
+    const day = quals.ymd(s.starts_at);
+    const a = s.user_id && !s.shift_id && absences.find((x) => x.user_id === s.user_id && x.f <= day && x.t >= day);
+    s.absence = a ? plan.ABSENCE_KINDS[a.kind] : null;
+  }
   const state = (await db.one('SELECT holiday_state FROM company WHERE id = 1')) || { holiday_state: 'BW' };
   const summary = shifts.reduce((a, s) => { a[s.status] = (a[s.status] || 0) + 1; return a; }, {});
   res.json({ from, to, objects: await planObjects(req.user), users: await assignableUsers(req.user), shifts, summary, holidays: payroll.holidaysBetween(from, to, state.holiday_state) });

@@ -61,7 +61,7 @@ router.put('/settings', SUPER, async (req, res) => {
        emergency_phone = $9, noshow_minutes = $10,
        require_basic_qualification = $11, night_start = $12, night_end = $13, night_pct = $14, sunday_pct = $15, holiday_pct = $16,
        holiday_state = $17, bill_sunday_holiday = $18, vat_rate = $19, payment_days = $20, tax_number = $21, vat_id = $22,
-       iban = $23, bic = $24, bank_name = $25, invoice_prefix = $26
+       iban = $23, bic = $24, bank_name = $25, invoice_prefix = $26, welfare_grace_min = $27, allow_shift_claim = $28
      WHERE id = 1 RETURNING *`,
     [
       v.str(b.name, 'Firmenname', { required: true, max: 120 }),
@@ -94,6 +94,8 @@ router.put('/settings', SUPER, async (req, res) => {
         if (!/^[A-Za-z0-9-]+$/.test(x)) throw bad('Rechnungspräfix: nur Buchstaben, Ziffern und Bindestrich.');
         return x;
       })(),
+      b.welfare_grace_min === undefined ? old.welfare_grace_min : v.int(b.welfare_grace_min, 'Toleranz Lebenszeichen', { required: true, min: 1, max: 60 }),
+      v.bool(b.allow_shift_claim, old.allow_shift_claim),
     ]
   );
   const changes = {};
@@ -161,7 +163,7 @@ router.get('/objects', ADMIN, async (req, res) => {
   const showQr = req.user.role === 'superadmin';
   const rows = await db.many(
     `SELECT o.id, o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min,
-            o.max_shift_hours, o.notes, o.active, o.qr_active, o.qr_generated_at, b.name AS branch_name,
+            o.max_shift_hours, o.notes, o.active, o.qr_active, o.qr_generated_at, o.welfare_interval_min, b.name AS branch_name,
             o.customer_id, (SELECT name FROM customers cu WHERE cu.id = o.customer_id) AS customer_name,
             (SELECT count(*) FROM checkpoints c WHERE c.object_id = o.id AND c.active) AS checkpoint_count,
             (SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM subcontractors s WHERE s.id IN (
@@ -196,6 +198,7 @@ function objectInput(b) {
     notes: v.str(b.notes, 'Hinweise', { max: 2000 }),
     active: v.bool(b.active, true),
     customer_id: v.int(b.customer_id, 'Kunde', { min: 1 }),
+    welfare_interval_min: v.int(b.welfare_interval_min, 'Lebenszeichen-Intervall', { min: 5, max: 240 }),
   };
 }
 
@@ -213,9 +216,9 @@ async function saveRequiredQuals(objectId, b) {
 router.post('/objects', SUPER, async (req, res) => {
   const o = objectInput(req.body);
   const row = await db.one(
-    `INSERT INTO objects(branch_id, name, address, lat, lng, radius_m, geofence_mode, control_interval_min, max_shift_hours, notes, active, qr_token, customer_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, qr.createToken('o'), o.customer_id]
+    `INSERT INTO objects(branch_id, name, address, lat, lng, radius_m, geofence_mode, control_interval_min, max_shift_hours, notes, active, qr_token, customer_id, welfare_interval_min)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, qr.createToken('o'), o.customer_id, o.welfare_interval_min]
   );
   await saveRequiredQuals(row.id, req.body);
   await audit(req, 'create', 'object', row.id, o);
@@ -229,8 +232,8 @@ router.put('/objects/:id', SUPER, async (req, res) => {
   if (!old) throw notFound();
   await db.query(
     `UPDATE objects SET branch_id=$1, name=$2, address=$3, lat=$4, lng=$5, radius_m=$6, geofence_mode=$7,
-       control_interval_min=$8, max_shift_hours=$9, notes=$10, active=$11, customer_id=$13 WHERE id=$12`,
-    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, id, o.customer_id]
+       control_interval_min=$8, max_shift_hours=$9, notes=$10, active=$11, customer_id=$13, welfare_interval_min=$14 WHERE id=$12`,
+    [o.branch_id, o.name, o.address, o.lat, o.lng, o.radius_m, o.geofence_mode, o.control_interval_min, o.max_shift_hours, o.notes, o.active, id, o.customer_id, o.welfare_interval_min]
   );
   const rq = await saveRequiredQuals(id, req.body);
   const changes = {};

@@ -13,7 +13,7 @@ export function mountEmployee(app, user) {
   app.innerHTML = String(html`
     <div class="emp-shell">
       <header class="emp-head">
-        <div class="brand"><img src="/icons/icon.svg" alt="" width="30" height="30"><span>StegaGuard</span></div>
+        <div class="brand"><img class="brand-logo" src="/brand/logo-light.png" alt="Stega Sicherheit"></div>
         <div class="emp-user">${me.displayName}${me.subcontractorName ? html`<small>${me.subcontractorName}</small>` : ''}</div>
         <a class="sos-btn" href="#/sos" aria-label="Notruf">SOS</a>
       </header>
@@ -48,6 +48,8 @@ export function mountEmployee(app, user) {
 /* ======================= Startseite / Dienststatus ======================= */
 
 async function home() {
+  // Bei Selbst-Aktualisierung (Timer, Sichtbarkeit) alte Timer/Overlays zuerst beenden
+  if (state.cleanup) { try { state.cleanup(); } catch {} state.cleanup = null; }
   root.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   let st;
   try {
@@ -100,6 +102,12 @@ async function home() {
         <div id="countdown" class="countdown mono">–</div>
         <div id="due-text" class="muted"></div>
       </div>` : ''}
+      ${s.welfareIntervalMin ? html`
+      <div class="card welfare-card" id="welf">
+        <div><small>🛟 Alleinarbeit – „Alles in Ordnung?“ alle ${s.welfareIntervalMin} Min.</small>
+          <div class="muted small">Nächste Abfrage in <b id="welf-cd" class="mono">–</b> · Kontrollscans zählen mit</div></div>
+        <button class="btn btn-sm" id="welf-ok">✔ Alles OK</button>
+      </div>` : ''}
       <div class="btn-stack">
         <button class="big-btn control" data-go="control"><span class="big-ico">⟳</span>Kontrollscan</button>
         <a class="big-btn logbook" href="#/logbook"><span class="big-ico">📓</span>Wachbuch${s.incidentCount ? ` (${s.incidentCount})` : ''}</a>
@@ -120,12 +128,57 @@ async function home() {
     else toast('Benachrichtigungen wurden nicht erlaubt.', 'warn');
   };
 
+  // ---- Alleinarbeit: Lebenszeichen ----
+  let welfareDue = s.welfareDueAt ? new Date(s.welfareDueAt).getTime() : null;
+  let welfareBox = null;
+  const sendWelfare = async (btn) => {
+    try {
+      const r = await submitting(btn, () => post('/my/welfare'));
+      welfareDue = new Date(r.welfareDueAt).getTime();
+      if (welfareBox) { welfareBox.remove(); welfareBox = null; }
+      toast('Danke – Rückmeldung gespeichert.', 'success');
+    } catch {}
+  };
+  const wok = root.querySelector('#welf-ok');
+  if (wok) wok.onclick = () => sendWelfare(wok);
+  const welfarePrompt = (rem) => {
+    if (!welfareBox) {
+      welfareBox = document.createElement('div');
+      welfareBox.className = 'welfare-overlay';
+      welfareBox.innerHTML = String(html`<div class="welfare-box" role="alertdialog" aria-label="Lebenszeichen">
+        <div class="wf-ico">🛟</div><h2>Alles in Ordnung?</h2>
+        <p>Bitte bestätigen Sie, dass es Ihnen gut geht.</p>
+        <button class="big-btn start" id="wf-yes">✔ Ja, alles OK</button>
+        <p class="small" id="wf-left"></p>
+        <a class="btn btn-danger btn-block" href="#/sos">🚨 Ich brauche Hilfe (Notruf)</a></div>`);
+      document.body.appendChild(welfareBox);
+      welfareBox.querySelector('#wf-yes').onclick = (e) => sendWelfare(e.currentTarget);
+      welfareBox.querySelector('a').onclick = () => { welfareBox.remove(); welfareBox = null; };
+      if (navigator.vibrate) navigator.vibrate([600, 200, 600, 200, 600]);
+      notify('Alles in Ordnung?', 'Bitte in StegaGuard bestätigen – sonst wird die Leitstelle alarmiert.');
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = ctx.createOscillator(); o.frequency.value = 880; o.connect(ctx.destination); o.start(); setTimeout(() => { o.stop(); ctx.close(); }, 700);
+      } catch {}
+    }
+    const left = (s.welfareGraceMin || 5) * 60000 + rem;
+    welfareBox.querySelector('#wf-left').textContent = left > 0
+      ? `Ohne Antwort wird in ${fmtDuration(left)} die Leitstelle alarmiert.`
+      : 'Die Leitstelle wurde alarmiert und versucht Sie zu erreichen. Bitte trotzdem bestätigen.';
+  };
+
   const elapsed = root.querySelector('#elapsed');
   const cd = root.querySelector('#countdown');
   const dueText = root.querySelector('#due-text');
   const ctrl = root.querySelector('#ctrl');
+  const welfCd = root.querySelector('#welf-cd');
   const tick = () => {
     elapsed.textContent = fmtDuration(now() - new Date(s.startedAt).getTime());
+    if (welfareDue) {
+      const rem = welfareDue - now();
+      if (welfCd) welfCd.textContent = rem > 0 ? fmtDuration(rem) : 'jetzt';
+      if (rem <= 0) welfarePrompt(rem);
+    }
     if (cd && s.nextControlDueAt) {
       const due = new Date(s.nextControlDueAt).getTime();
       const rem = due - now();
@@ -141,7 +194,9 @@ async function home() {
   const t2 = setInterval(() => { if (document.visibilityState === 'visible') home(); }, 120000);
   const vis = () => { if (document.visibilityState === 'visible') home(); };
   document.addEventListener('visibilitychange', vis);
-  return () => { clearInterval(t1); clearInterval(t2); document.removeEventListener('visibilitychange', vis); };
+  const cleanup = () => { clearInterval(t1); clearInterval(t2); document.removeEventListener('visibilitychange', vis); if (welfareBox) welfareBox.remove(); };
+  state.cleanup = cleanup;
+  return cleanup;
 }
 
 async function notify(title, body) {

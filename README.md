@@ -219,6 +219,8 @@ Die Dateien landen in `backups/` (komprimierter SQL-Dump). Bitte zusätzlich reg
 
 ## Demo-Modus
 
+**Stufe 3 (Alleinarbeit, Abwesenheiten, Schichtbörse):** In der Lagerhalle Müller (alle 30 Min.) und im Logistikzentrum (alle 45 Min.) fragt die App den Mitarbeiter regelmäßig „Alles in Ordnung?“. Bleibt die Antwort aus, schlägt der Server nach der Kulanzzeit (Einstellungen, Standard 5 Min.) Alarm in der Leitstelle, mit dem letzten Scan-Standort. Unter **Personal & §34a → Abwesenheiten** warten die Anträge von Anna Fischer (Urlaub) und Julia Koch (Frei-Wunsch) auf Freigabe. Unter **Plan** sieht jeder Mitarbeiter in der App die **Schichtbörse** mit offenen Schichten, die er nach Prüfung von Ruhezeit und Nachweisen übernehmen kann.
+
 Neu in der Demo (nach dem Update einmal **Einstellungen → Demo-Daten zurücksetzen**): Unter **Personal & §34a** hat Anna Fischer einen bald ablaufenden Ersthelfer-Nachweis, bei Lukas Wagner ist er abgelaufen, deshalb ist seine geplante Schicht im Logistikzentrum im Dienstplan rot markiert. Unter **Abrechnung** stehen Lohnliste, Subunternehmer-Abrechnung und Kundenrechnungen für den laufenden Monat. Erstellt man dort eine Rechnung für „Müller Logistik GmbH“, sieht sie der Zugang `kunde.mueller` sofort im Kundenportal.
 
 Die Zuschlagssätze (Standard: Nacht 22–6 Uhr +25 %, Sonntag +50 %, Feiertag +100 %) und die Rechnungsdaten (Steuernummer, IBAN, Präfix, Zahlungsziel) stehen unter **Einstellungen**. Es sind übliche Beispielwerte; maßgeblich sind Tarifvertrag und Steuerberater. Die Lohnbeträge sind eine Vorschau für das Lohnbüro und ersetzen keine Lohnabrechnung.
@@ -251,6 +253,10 @@ Die Zuschlagssätze (Standard: Nacht 22–6 Uhr +25 %, Sonntag +50 %, Feiertag +
 | Abrechnung: Lohn | Lohnliste des eigenen Personals mit Nacht-, Sonntags- und Feiertagsstunden (Feiertage je Bundesland, minutengenau, inkl. Zeitumstellung), Bruttovorschau, CSV fürs Lohnbüro, Stundenzettel als PDF |
 | Abrechnung: Subunternehmer | Stunden × vereinbarter Verrechnungssatz je Subunternehmer zum Abgleich mit deren Rechnung (CSV) |
 | Abrechnung: Kundenrechnungen | Rechnung je Kunde und Monat aus Stunden × Stundensatz des Auftrags (optional Sonn-/Feiertagszuschlag), fortlaufender Nummernkreis, PDF, E-Mail-Versand, Status bezahlt/offen/überfällig, Storno mit Grund |
+| Alleinarbeiterschutz | Lebenszeichen-Abfrage je Objekt (5–240 Min.), Vollbild-Abfrage mit Vibration und Ton, Alarm „Keine Rückmeldung“ wird serverseitig ausgelöst (funktioniert auch, wenn das Handy aus ist) |
+| Abwesenheiten | Urlaub/Frei beantragen, Krankmeldung in der App (gilt sofort), Freigabe durch Leitstelle/Sub-Admin; betroffene Schichten werden automatisch freigegeben, Dienstplan warnt bei Einplanung |
+| Schichtbörse | offene Schichten in der App mit einem Tippen übernehmen; Ruhezeit, Überschneidung, Abwesenheit und §34a-Nachweise werden geprüft, abschaltbar in den Einstellungen |
+| Erscheinungsbild | Firmenlogo in App, PDFs und App-Icon (`public/brand/logo.png`, `logo-light.png` für dunkle Flächen; eigenes PDF-Logo per Umgebungsvariable `BRAND_LOGO`), Farben Schwarz/Rot/Weiß |
 | Notruf | SOS-Knopf in der App: Anruf 112/110/Einsatzleitung, Alarm mit Standort an die Leitstelle (rotes Vollbild-Banner mit Ton, Quittierung wird dem Mitarbeiter angezeigt) |
 
 **Hinweis zu Erinnerungen:** Kontrollgang-Erinnerungen werden von der geöffneten App ausgelöst. Läuft der Browser im Hintergrund oder ist der Bildschirm aus, können Handys sie verzögern. Echte Push-Nachrichten (Web Push) wären eine mögliche Erweiterung.

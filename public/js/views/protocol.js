@@ -166,7 +166,7 @@ export async function openShift(id, me, onChange) {
   try {
     mapCtx = await createMap(m.el.querySelector('#smap'), { center: [s.object.lat, s.object.lng], zoom: 16 });
     const { L, map } = mapCtx;
-    const geo = L.circle([s.object.lat, s.object.lng], { radius: s.object.radius_m, color: '#0f2742', weight: 1.5, fillOpacity: 0.08 }).addTo(map);
+    const geo = L.circle([s.object.lat, s.object.lng], { radius: s.object.radius_m, color: '#231f20', weight: 1.5, fillOpacity: 0.08 }).addTo(map);
     const b = geo.getBounds();
     const pts = [[b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()]];
     s.scans.forEach((x) => {

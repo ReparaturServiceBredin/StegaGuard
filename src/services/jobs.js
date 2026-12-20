@@ -88,6 +88,29 @@ async function checkNoShows(now = new Date()) {
   return rows.length;
 }
 
+/** Alleinarbeit: Lebenszeichen überfällig (Fälligkeit + Toleranz) -> roter Alarm in der Leitstelle. */
+async function checkWelfare(now = new Date()) {
+  const rows = await db.many(
+    `SELECT s.id, s.user_id, s.object_id, s.welfare_due_at, s.last_welfare_at, u.display_name, o.name AS object_name,
+            (SELECT row_to_json(x) FROM (SELECT lat, lng, accuracy_m FROM scans WHERE shift_id = s.id ORDER BY created_at DESC LIMIT 1) x) AS pos
+       FROM shifts s JOIN users u ON u.id = s.user_id JOIN objects o ON o.id = s.object_id CROSS JOIN company c
+      WHERE s.ended_at IS NULL AND s.welfare_due_at IS NOT NULL AND NOT s.welfare_notified
+        AND s.welfare_due_at + make_interval(mins => c.welfare_grace_min) < $1`, [now]);
+  const t = new Intl.DateTimeFormat('de-DE', { timeZone: config.timezone, hour: '2-digit', minute: '2-digit' });
+  for (const r of rows) {
+    const p = r.pos || {};
+    await db.tx(async (q) => {
+      const upd = await q.query('UPDATE shifts SET welfare_notified = TRUE WHERE id = $1 AND NOT welfare_notified', [r.id]);
+      if (!upd.rowCount) return;
+      await q.query(`INSERT INTO alerts(type, shift_id, user_id, object_id, message, due_at, created_at, lat, lng, accuracy_m)
+        VALUES ('welfare', $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [r.id, r.user_id, r.object_id, `KEINE RÜCKMELDUNG (Alleinarbeit): ${r.display_name} hat seit ${t.format(new Date(r.last_welfare_at))} Uhr kein Lebenszeichen gegeben (fällig ${t.format(new Date(r.welfare_due_at))} Uhr). Sofort anrufen!`,
+        r.welfare_due_at, now, p.lat ?? null, p.lng ?? null, p.accuracy_m ?? null]);
+    });
+  }
+  return rows.length;
+}
+
 /** Ablaufende (30 Tage) und abgelaufene Nachweise einmalig als Warnung melden. */
 async function checkQualifications(now = new Date()) {
   const day = new Intl.DateTimeFormat('sv-SE', { timeZone: config.timezone }).format(now);
@@ -130,7 +153,7 @@ async function enforceRetention(now = new Date()) {
 let timers = [];
 function start() {
   const safe = (fn, name) => () => fn().catch((e) => console.error(`Job ${name} fehlgeschlagen:`, e.message));
-  const minute = () => Promise.all([checkMissedControls(), checkMissingCheckouts(), checkNoShows()]);
+  const minute = () => Promise.all([checkMissedControls(), checkMissingCheckouts(), checkNoShows(), checkWelfare()]);
   timers.push(setInterval(safe(minute, 'Kontrollen'), 60 * 1000));
   timers.push(setInterval(safe(enforceRetention, 'Löschfrist'), 60 * 60 * 1000));
   timers.push(setInterval(safe(checkQualifications, 'Qualifikationen'), 60 * 60 * 1000));
@@ -143,4 +166,4 @@ function stop() {
   timers = [];
 }
 
-module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, checkNoShows, checkQualifications, enforceRetention };
+module.exports = { start, stop, checkMissedControls, checkMissingCheckouts, checkNoShows, checkWelfare, checkQualifications, enforceRetention };

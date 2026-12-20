@@ -18,7 +18,7 @@ export async function objectsView(main, me) {
       <tbody>${rows.map((o) => html`<tr class="clickable" data-href="#/objects/${o.id}" data-search="${(o.name + ' ' + (o.address || '') + ' ' + o.branch_name).toLowerCase()}">
         <td><strong>${o.name}</strong><br><small class="muted">${o.address || ''}</small></td>
         <td>${o.branch_name}</td><td class="num">${o.radius_m} m</td>
-        <td>${o.control_interval_min ? `alle ${o.control_interval_min} Min.` : '–'}</td>
+        <td>${o.control_interval_min ? `alle ${o.control_interval_min} Min.` : '–'}${o.welfare_interval_min ? html`<br><small class="muted">🛟 Lebenszeichen ${o.welfare_interval_min} Min.</small>` : ''}</td>
         <td class="num">${o.checkpoint_count}</td><td><small>${o.subcontractors || '–'}</small></td>
         <td>${o.active ? badge('aktiv', 'green') : badge('inaktiv', 'gray')}${!o.qr_active ? badge('QR gesperrt', 'red') : ''}</td></tr>`)}</tbody></table></div>`
     : emptyState('Noch keine Objekte angelegt.')}</div>`);
@@ -60,6 +60,7 @@ export async function objectEditView(main, me, idParam) {
           <label>Längengrad<input name="lng" value="${o.lng ?? ''}" required inputmode="decimal" ${ro}></label>
           <p class="span2 muted small">${sup ? 'Tipp: Auf die Karte klicken, um die Koordinaten zu setzen. Der Kreis zeigt den erlaubten Radius (Geofence).' : ''}</p>
           <label>Kontrollscan alle … Minuten<input type="number" name="control_interval_min" min="5" max="1440" value="${o.control_interval_min ?? ''}" placeholder="leer = keine Intervalle" ${ro}></label>
+          <label>Alleinarbeit: „Alles in Ordnung?“ alle … Minuten<input type="number" name="welfare_interval_min" min="5" max="240" value="${o.welfare_interval_min ?? ''}" placeholder="leer = aus" ${ro}></label>
           <label>Max. Dienstdauer (Std.)<input type="number" name="max_shift_hours" min="1" max="72" value="${o.max_shift_hours ?? ''}" placeholder="Standard${settings ? ` (${settings.max_shift_hours})` : ''}" ${ro}></label>
           <label class="span2">Außerhalb des Radius
             <select name="geofence_mode" ${ro}>${opt('', `Firmeneinstellung${settings ? ` (${settings.geofence_mode === 'block' ? 'blockieren' : 'speichern + markieren'})` : ''}`, o.geofence_mode)}
@@ -117,7 +118,7 @@ export async function objectEditView(main, me, idParam) {
     if (!marker) {
       marker = L.marker([lat, lng], { draggable: sup }).addTo(map);
       marker.on('dragend', () => { const p = marker.getLatLng(); setPos(p.lat, p.lng, false); });
-      circle = L.circle([lat, lng], { radius: r, color: '#f5b82e', weight: 2, fillOpacity: 0.15 }).addTo(map);
+      circle = L.circle([lat, lng], { radius: r, color: '#ed1c24', weight: 2, fillOpacity: 0.15 }).addTo(map);
     } else {
       marker.setLatLng([lat, lng]);
       circle.setLatLng([lat, lng]);

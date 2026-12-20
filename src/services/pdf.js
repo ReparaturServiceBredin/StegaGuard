@@ -1,6 +1,7 @@
 'use strict';
 const PDFDocument = require('pdfkit');
 const qr = require('./qr');
+const { BLACK, RED, drawLogo } = require('./brand');
 const { fmtDateTime } = require('./format');
 
 /** Sammelt ein PDFKit-Dokument in einen Buffer. */
@@ -25,16 +26,14 @@ async function qrSheets(items, companyName) {
   for (const it of items) {
     if (!first) doc.addPage();
     first = false;
-    // Logo-Platzhalter
-    doc.save().lineWidth(1).dash(4, { space: 3 }).strokeColor('#9aa4b2').rect(50, 50, 140, 60).stroke().restore();
-    doc.fillColor('#9aa4b2').fontSize(9).text('LOGO', 50, 75, { width: 140, align: 'center' });
-    doc.fillColor('#0f2742').fontSize(12).font('Helvetica-Bold').text(companyName, 210, 62, { width: W - 260, align: 'right' });
+    drawLogo(doc, 50, 50, 140, 64);
+    doc.fillColor(BLACK).fontSize(12).font('Helvetica-Bold').text(companyName, 210, 62, { width: W - 260, align: 'right' });
     doc.font('Helvetica').fontSize(9).fillColor('#5b6573').text('Wachdienst-Kontrollsystem StegaGuard', 210, 80, { width: W - 260, align: 'right' });
 
-    doc.moveTo(50, 130).lineTo(W - 50, 130).strokeColor('#0f2742').lineWidth(2).stroke();
+    doc.moveTo(50, 130).lineTo(W - 50, 130).strokeColor(RED).lineWidth(2).stroke();
 
-    doc.fillColor('#c0392b').font('Helvetica-Bold').fontSize(13).text(it.kind === 'Kontrollpunkt' ? 'KONTROLLPUNKT' : 'DIENSTBEGINN / DIENSTENDE', 50, 150, { width: W - 100, align: 'center' });
-    doc.fillColor('#0f2742').fontSize(26).text(it.title, 50, 175, { width: W - 100, align: 'center' });
+    doc.fillColor(RED).font('Helvetica-Bold').fontSize(13).text(it.kind === 'Kontrollpunkt' ? 'KONTROLLPUNKT' : 'DIENSTBEGINN / DIENSTENDE', 50, 150, { width: W - 100, align: 'center' });
+    doc.fillColor(BLACK).fontSize(26).text(it.title, 50, 175, { width: W - 100, align: 'center' });
     let y = doc.y + 4;
     if (it.subtitle) {
       doc.font('Helvetica').fontSize(16).fillColor('#33475b').text(it.subtitle, 50, y, { width: W - 100, align: 'center' });
@@ -48,7 +47,7 @@ async function qrSheets(items, companyName) {
     const png = await qr.pngBuffer(it.token, 900);
     doc.image(png, (W - size) / 2, y + 25, { width: size, height: size });
     y = y + 25 + size + 20;
-    doc.font('Helvetica-Bold').fontSize(13).fillColor('#0f2742').text('So geht\'s:', 70, y);
+    doc.font('Helvetica-Bold').fontSize(13).fillColor(BLACK).text('So geht\'s:', 70, y);
     doc.font('Helvetica').fontSize(11).fillColor('#33475b').list(
       [
         'StegaGuard-App auf dem Diensthandy öffnen und anmelden.',
@@ -79,14 +78,14 @@ function tablePdf({ title, subtitle, columns, rows, footer, companyName }) {
   const widths = columns.map((c) => ((c.width || 1) / totalW) * usable);
 
   const header = () => {
-    doc.font('Helvetica-Bold').fontSize(15).fillColor('#0f2742').text(title, left, 36);
+    doc.font('Helvetica-Bold').fontSize(15).fillColor(BLACK).text(title, left, 36);
     doc.font('Helvetica').fontSize(9).fillColor('#5b6573').text(`${companyName}  ·  ${subtitle || ''}  ·  erstellt ${fmtDateTime(new Date())}`, left, doc.y + 2);
     doc.moveDown(0.6);
     tableHead();
   };
   const tableHead = () => {
     const y = doc.y;
-    doc.rect(left, y - 2, usable, 16).fill('#0f2742');
+    doc.rect(left, y - 2, usable, 16).fill(BLACK);
     let x = left;
     doc.font('Helvetica-Bold').fontSize(8).fillColor('#ffffff');
     columns.forEach((c, i) => {
@@ -118,7 +117,7 @@ function tablePdf({ title, subtitle, columns, rows, footer, companyName }) {
   if (!rows.length) doc.fillColor('#5b6573').text('Keine Einträge im gewählten Zeitraum.', left, doc.y + 6);
   if (footer) {
     if (doc.y + 30 > doc.page.height - 50) doc.addPage();
-    doc.moveDown(0.8).font('Helvetica-Bold').fontSize(10).fillColor('#0f2742').text(footer, left, doc.y, { width: usable, align: 'right' });
+    doc.moveDown(0.8).font('Helvetica-Bold').fontSize(10).fillColor(BLACK).text(footer, left, doc.y, { width: usable, align: 'right' });
   }
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
